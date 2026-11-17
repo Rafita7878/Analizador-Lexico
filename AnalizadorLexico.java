@@ -125,7 +125,7 @@ public class AnalizadorLexico {
 
             // 1. Salto de línea
             if (c == '\n') {
-                    linea++;
+                linea++;
                 columna = 1;     // reinicia columna en cada renglón nuevo
                 i++;
                 continue;
@@ -203,6 +203,9 @@ public class AnalizadorLexico {
                             ", Identificador inválido '" + palabra +
                             "' contiene símbolo(s) no permitido(s)");
                     tokens.add(new Token("ERROR", "ID_INVALIDO", palabra, lineaInicio, columnaInicio, -1));
+                } else if (esOperadorLogicoUsadoComoVariable(palabra, tokens)) {
+                    // CAMBIO: 'y' / 'o' en posición de variable (ej. x := y + z) es un identificador
+                    tokens.add(new Token("IDENTIFICADOR", "ID", palabra, lineaInicio, columnaInicio, getRef("ID")));
                 } else if (RESERVADAS.containsKey(palabra)) {
                     String tipo = RESERVADAS.get(palabra);
                     tokens.add(new Token("PALABRA_RESERVADA", tipo, palabra, lineaInicio, columnaInicio, getRef(tipo)));
@@ -296,5 +299,18 @@ public class AnalizadorLexico {
     // Devuelve los errores encontrados durante el análisis
     public List<String> getErrores() {
         return errores;
+    }
+
+    // CAMBIO: 'y' y 'o' son operadores lógicos SOLO cuando van después de un operando
+    // (variable, número, ')', verdadero o falso), como en  (a > 0) y p.
+    // En cualquier otra posición (después de ',', ':=', '(', '+', ';', etc.) se tratan
+    // como nombres de variable, para permitir  entero x, y, z;  y  x := y + z;
+    private static boolean esOperadorLogicoUsadoComoVariable(String palabra, List<Token> tokens) {
+        if (!palabra.equals("y") && !palabra.equals("o")) return false;
+        if (tokens.isEmpty()) return true;
+        String previo = tokens.get(tokens.size() - 1).tipo;
+        boolean previoEsOperando = previo.equals("ID") || previo.equals("CENT") || previo.equals("CLIT")
+                || previo.equals("PARENTESIS_CERRADO") || previo.equals("VERDADERO") || previo.equals("FALSO");
+        return !previoEsOperando;
     }
 }
