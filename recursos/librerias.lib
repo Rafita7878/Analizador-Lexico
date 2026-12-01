@@ -1,0 +1,271 @@
+; **** LIBRERÍA DE MACROS *****
+
+pushr MACRO
+    PUSH AX
+    PUSH BX
+    PUSH CX
+    PUSH DX
+ENDM
+
+popr MACRO
+    POP DX
+    POP CX
+    POP BX
+    POP AX
+ENDM
+
+gotoxy MACRO x,y
+    PUSH AX
+    PUSH BX
+    PUSH DX
+    MOV AH,02H
+    MOV BH,00H
+    MOV DH,y
+    MOV DL,x
+    INT 10H
+    POP DX
+    POP BX
+    POP AX
+ENDM
+
+; Imprime una cadena terminada en '$'
+muestra MACRO texto
+    PUSH AX
+    PUSH DX
+    LEA DX,texto
+    MOV AH,09h
+    INT 21h
+    POP DX
+    POP AX
+ENDM
+
+cls MACRO
+    PUSH AX
+    MOV AH,00H
+    MOV AL,03H
+    INT 10H
+    POP AX
+ENDM
+
+; Espera una tecla (sin eco)
+getche MACRO
+    PUSH AX
+    MOV AH,08H
+    INT 21H
+    POP AX
+ENDM
+
+; *** MACROS PARA DIBUJAR LÍNEAS Y MARCOS ***
+
+; Dibuja una línea horizontal
+; Parámetros: col_inicio, fila, longitud, caracter
+; Ejemplo: lineaH 10, 5, 20, '-'
+lineaH MACRO col, fila, longitud, caracter
+    LOCAL @bucleH
+    pushr
+    MOV CX, longitud        ; Contador de repeticiones
+    MOV DH, fila            ; Fila fija
+    MOV DL, col             ; Columna inicial
+@bucleH:
+    MOV AH, 02H             ; Mover cursor
+    MOV BH, 00H
+    INT 10H
+    MOV AH, 0Eh             ; Escribir carácter en cursor actual
+    MOV AL, caracter
+    MOV BH, 00H
+    INT 10H
+    INC DL                  ; Siguiente columna
+    LOOP @bucleH
+    popr
+ENDM
+
+; Dibuja una línea vertical
+; Parámetros: col, fila_inicio, longitud, caracter
+; Ejemplo: lineaV 10, 5, 10, '|'
+lineaV MACRO col, fila, longitud, caracter
+    LOCAL @bucleV
+    pushr
+    MOV CX, longitud        ; Contador de repeticiones
+    MOV DH, fila            ; Fila inicial
+    MOV DL, col             ; Columna fija
+@bucleV:
+    MOV AH, 02H             ; Mover cursor
+    MOV BH, 00H
+    INT 10H
+    MOV AH, 0Eh             ; Escribir carácter
+    MOV AL, caracter
+    MOV BH, 00H
+    INT 10H
+    INC DH                  ; Siguiente fila
+    LOOP @bucleV
+    popr
+ENDM
+
+; Dibuja un marco (rectángulo) con caracteres ASCII de línea simple
+; Parámetros: col_inicio, fila_inicio, ancho, alto
+; Ejemplo: marco 5, 2, 30, 10
+marco MACRO col, fila, ancho, alto
+    LOCAL @lado_h, @lado_v, @fin_h
+
+    pushr
+
+    ; --- Esquina superior izquierda (218) ---
+    MOV AH, 02H
+    MOV BH, 00H
+    MOV DH, fila
+    MOV DL, col
+    INT 10H
+    MOV AH, 0Eh
+    MOV AL, 218
+    MOV BH, 00H
+    INT 10H
+
+    ; --- Línea superior (196) ---
+    MOV CX, ancho
+    DEC CX
+    DEC CX                  ; Descontar las dos esquinas
+    MOV DH, fila
+    MOV DL, col
+    INC DL
+@lado_h:
+    MOV AH, 02H
+    MOV BH, 00H
+    INT 10H
+    MOV AH, 0Eh
+    MOV AL, 196
+    MOV BH, 00H
+    INT 10H
+    INC DL
+    LOOP @lado_h
+
+    ; --- Esquina superior derecha (191) ---
+    MOV AH, 02H
+    MOV BH, 00H
+    MOV DH, fila
+    MOV DL, col
+    ADD DL, ancho
+    DEC DL
+    INT 10H
+    MOV AH, 0Eh
+    MOV AL, 191
+    MOV BH, 00H
+    INT 10H
+
+    ; --- Líneas laterales (179) ---
+    MOV CX, alto
+    DEC CX
+    DEC CX                  ; Descontar esquinas superior e inferior
+    MOV DH, fila
+    INC DH
+@lado_v:
+    ; Lado izquierdo
+    MOV AH, 02H
+    MOV BH, 00H
+    MOV DL, col
+    INT 10H
+    MOV AH, 0Eh
+    MOV AL, 179
+    MOV BH, 00H
+    INT 10H
+    ; Lado derecho
+    MOV AH, 02H
+    MOV BH, 00H
+    MOV DL, col
+    ADD DL, ancho
+    DEC DL
+    INT 10H
+    MOV AH, 0Eh
+    MOV AL, 179
+    MOV BH, 00H
+    INT 10H
+    INC DH
+    LOOP @lado_v
+
+    ; --- Esquina inferior izquierda (192) ---
+    MOV AH, 02H
+    MOV BH, 00H
+    MOV DH, fila
+    ADD DH, alto
+    DEC DH
+    MOV DL, col
+    INT 10H
+    MOV AH, 0Eh
+    MOV AL, 192
+    MOV BH, 00H
+    INT 10H
+
+    ; --- Línea inferior (196) ---
+    MOV CX, ancho
+    DEC CX
+    DEC CX
+    MOV DH, fila
+    ADD DH, alto
+    DEC DH
+    MOV DL, col
+    INC DL
+@fin_h:
+    MOV AH, 02H
+    MOV BH, 00H
+    INT 10H
+    MOV AH, 0Eh
+    MOV AL, 196
+    MOV BH, 00H
+    INT 10H
+    INC DL
+    LOOP @fin_h
+
+    ; --- Esquina inferior derecha (217) ---
+    MOV AH, 02H
+    MOV BH, 00H
+    MOV DH, fila
+    ADD DH, alto
+    DEC DH
+    MOV DL, col
+    ADD DL, ancho
+    DEC DL
+    INT 10H
+    MOV AH, 0Eh
+    MOV AL, 217
+    MOV BH, 00H
+    INT 10H
+
+    popr
+ENDM
+
+; *** FIN MACROS DE DIBUJO ***
+
+; *** MACRO DE CENTRADO DE TEXTO ***
+
+; Imprime una cadena terminada en '$' centrada en la fila indicada
+; (pantalla de 80 columnas). Calcula el largo sola.
+; Parámetros: fila, texto
+; Ejemplo: centrar 5, msgBienvenida
+centrar MACRO fila, texto
+    LOCAL @cuenta, @listo
+    pushr
+    PUSH SI
+    LEA SI, texto
+    XOR CX, CX              ; CX = largo de la cadena
+@cuenta:
+    CMP BYTE PTR [SI], '$'
+    JE @listo
+    INC CX
+    INC SI
+    JMP @cuenta
+@listo:
+    MOV AX, 80
+    SUB AX, CX
+    SHR AX, 1               ; columna = (80 - largo) / 2
+    MOV DL, AL
+    MOV DH, fila
+    MOV AH, 02H             ; Mover cursor
+    MOV BH, 00H
+    INT 10H
+    LEA DX, texto
+    MOV AH, 09H             ; Imprimir cadena
+    INT 21H
+    POP SI
+    popr
+ENDM
+
+; *** FIN DE LAS MACROS ***
