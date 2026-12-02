@@ -230,6 +230,11 @@ public class Main {
             gco.setFusion(fusion);
             gco.generar(opt.getOptimizado(), sem.getTablaSimbolos());
             System.out.println("\n" + gco.resumenConsola());
+            List<String> erroresAsm = gco.verificar();
+            System.out.println(erroresAsm.isEmpty()
+                    ? "  Verificacion del .asm   : correcta (etiquetas y simbolos definidos)"
+                    : "  Verificacion del .asm   : " + erroresAsm.size() + " problema(s)");
+            erroresAsm.forEach(e -> System.out.println("    " + e));
             try {
                 gco.escribirAsm(Path.of(rutaAsm));
                 System.out.println("Codigo objeto generado     : " + rutaAsm

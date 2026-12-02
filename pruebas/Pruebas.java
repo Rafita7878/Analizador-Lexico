@@ -4,15 +4,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 
-// Pruebas.java — arnés de pruebas de la Unidad 3 (no forma parte del compilador).
+// Pruebas.java — arnés de pruebas de las Unidades 3 y 4 (no forma parte del compilador).
 //
 // Recorre cada subcarpeta de pruebas/ que tenga progfte.txt (y opcionalmente
-// progfte.in, un valor por línea) y hace dos comparaciones:
+// progfte.in, un valor por línea) y hace estas comprobaciones:
 //
 //   1. Ejecutor (AST)  vs  InterpreteCuadruplos sobre los cuádruplos ORIGINALES
 //      → valida que el intérprete imita al Ejecutor.
 //   2. Cuádruplos originales  vs  cuádruplos OPTIMIZADOS (ambos en el intérprete)
 //      → valida que la optimización no cambió la salida.
+//   3. Código objeto: genera el .asm en out/pruebas/asm/<prueba>/ (con la copia
+//      de librerias.lib) y lo revisa con VerificadorAsm.
 //
 // Se comparan las líneas impresas y el mensaje de error de ejecución (los
 // cuádruplos no guardan renglón/columna, así que esos datos no se comparan).
@@ -21,15 +23,18 @@ import java.util.*;
 //   -v              muestra salidas lado a lado y la bitácora de cambios
 //   -<pasada>       desactiva esa pasada (igual que en Main), ej. -copias
 //   -todas          sin optimizaciones
+//   -fusion         sin la fusión relacional + ifFalse del código objeto
 //   <nombre>        solo ejecuta esa prueba, ej. ciclo
 public class Pruebas {
 
     public static void main(String[] args) throws Exception {
         boolean verbose = false;
+        boolean fusion = true;
         List<String> opcionesOpt = new ArrayList<>();
         Set<String> soloEstas = new HashSet<>();
         for (String a : args) {
             if (a.equals("-v")) verbose = true;
+            else if (a.equals("-fusion")) fusion = false;
             else if (a.startsWith("-")) opcionesOpt.add(a);
             else soloEstas.add(a);
         }
@@ -47,7 +52,7 @@ public class Pruebas {
 
         int fallas = 0;
         for (Path dir : carpetas) {
-            if (!probar(dir, opcionesOpt.toArray(new String[0]), verbose)) fallas++;
+            if (!probar(dir, opcionesOpt.toArray(new String[0]), fusion, verbose)) fallas++;
         }
         System.out.println("\n" + "=".repeat(70));
         System.out.println("  " + (carpetas.size() - fallas) + " de " + carpetas.size() + " pruebas correctas"
@@ -56,7 +61,7 @@ public class Pruebas {
         System.exit(fallas == 0 ? 0 : 1);
     }
 
-    private static boolean probar(Path dir, String[] opcionesOpt, boolean verbose) throws Exception {
+    private static boolean probar(Path dir, String[] opcionesOpt, boolean fusion, boolean verbose) throws Exception {
         String nombre = dir.getFileName().toString();
         String fuente = Files.readString(dir.resolve("progfte.txt"));
         Path rutaIn = dir.resolve("progfte.in");
@@ -130,6 +135,21 @@ public class Pruebas {
                         i < optimizado.size() ? optimizado.get(i).aTresDirecciones() : "");
             }
         }
+
+        // ── 3. Código objeto: generar y revisar el .asm ─────────────────────
+        GeneradorCodigoObjeto gco = new GeneradorCodigoObjeto();
+        gco.setFusion(fusion);
+        gco.generar(optimizado, sem.getTablaSimbolos());
+        Path carpetaAsm = Path.of("out", "pruebas", "asm", nombre);
+        Files.createDirectories(carpetaAsm);
+        gco.escribirAsm(carpetaAsm.resolve("progfte.asm"));
+        Files.writeString(carpetaAsm.resolve("progfte.cob"), gco.aTextoReporte());
+        List<String> erroresAsm = gco.verificar();
+        ok &= erroresAsm.isEmpty();
+        System.out.printf("  codigo objeto: %-9s instrucciones %d   costo %d   fusion %s%n",
+                erroresAsm.isEmpty() ? "CORRECTO" : "CON ERRORES", gco.totalInstrucciones(),
+                gco.costoTotal(), fusion ? "activa" : "desactivada");
+        for (String e : erroresAsm) System.out.println("    " + e);
         return ok;
     }
 

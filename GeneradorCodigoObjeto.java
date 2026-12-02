@@ -1311,6 +1311,17 @@ public class GeneradorCodigoObjeto {
         return sb.toString();
     }
 
+    // Revisión estática del .asm generado (ver VerificadorAsm)
+    public List<String> verificar() {
+        String libreria = null;
+        try {
+            libreria = Files.readString(RUTA_LIBRERIA);
+        } catch (IOException e) {
+            return List.of("No se pudo leer " + RUTA_LIBRERIA + " para conocer las macros");
+        }
+        return new VerificadorAsm().verificar(asm, libreria);
+    }
+
     // ── Archivos ──────────────────────────────────────────────────────────────
     // Escribe el .asm y copia librerias.lib junto a él (emu8086 busca el
     // include en la carpeta del archivo fuente).
