@@ -14,24 +14,26 @@ java Main
 ```
 
 `Main` siempre lee `progfte.txt` del directorio actual (ruta fija). Para probar otro programa, edita `progfte.txt`. Si el programa usa `leerdig`/`leercad`, la ejecución pide datos por teclado (stdin).
-Los `.class` y las salidas `progfte.{dep,tab,tok,ast,sem,ci,opt}` están en `.gitignore`. Argumentos de `Main`: `-<pasada>` desactiva una pasada de optimización, `-todas` las desactiva todas. Si existe `progfte.in` (un valor por línea), se usa como entrada para verificar la optimización.
+Los `.class` y las salidas `progfte.{dep,tab,tok,ast,sem,ci,opt,asm,cob}` (y la copia `librerias.lib` de la raíz) están en `.gitignore`. Argumentos de `Main`: `-<pasada>` desactiva una pasada de optimización, `-todas` las desactiva todas, `-fusion` desactiva la fusión relacional + `ifFalse` del código objeto. Si existe `progfte.in` (un valor por línea), se usa como entrada para verificar la optimización.
 
 ## Pruebas
     pruebas/ejecutar.sh              # todas las pruebas
     pruebas/ejecutar.sh ciclo -v     # una prueba, con salidas lado a lado y bitácora
 
-Cada subcarpeta de `pruebas/` tiene `progfte.txt` y `progfte.in`. `pruebas/Pruebas.java` compara `Ejecutor` vs `InterpreteCuadruplos` (código original) y original vs optimizado; termina con código 1 si hay diferencias. Compila en `out/pruebas` (ignorado por git).
+Cada subcarpeta de `pruebas/` tiene `progfte.txt` y `progfte.in`. `pruebas/Pruebas.java` compara `Ejecutor` vs `InterpreteCuadruplos` (código original), original vs optimizado, revisa el `.asm` con `VerificadorAsm` y compara `pruebas/Simulador8086` (ejecuta el `.asm`) vs `InterpreteCuadruplos` (optimizado); termina con código 1 si hay diferencias. Compila en `out/pruebas` (ignorado por git) y escribe cada `.asm`/`.cob` en `out/pruebas/asm/<prueba>/`. También acepta `-fusion`.
 
-`pruebas/demo` combina todas las pasadas (leerdig dentro de un mientras); las demás carpetas ejercitan una pasada cada una (`plegado`, `cse_*`, `mirilla_*`, `muerto_*`, `licm_*`, …), incluidos casos donde la pasada NO debe actuar. `y` y `o` son palabras reservadas: no se pueden usar como nombres de variable en RAFI.
+`pruebas/demo` combina todas las pasadas (leerdig dentro de un mientras); las demás carpetas ejercitan una pasada cada una (`plegado`, `cse_*`, `mirilla_*`, `muerto_*`, `licm_*`, …), incluidos casos donde la pasada NO debe actuar. `objeto_cadenas` ejercita cadenas, booleanos y negativos en el código objeto. `y` y `o` son palabras reservadas: no se pueden usar como nombres de variable en RAFI.
 
 ## Pipeline (orquestado en `Main.main`)
+Cada fase corre solo si las anteriores no tuvieron errores (`ReporteFases.puedeEjecutar`); al final `Main` imprime el reporte por fase: éxito, errores con renglón/token, o "no ejecutada por errores previos".
 1. `depurar()` → `progfte.dep` (sin comentarios `/* */` ni espacios extra)
-2. `AnalizadorLexico.analizar()` → `List<Token>`; `Main.construirTablaSimbolos()` → `progfte.tab`; tokens + errores léxicos → `progfte.tok`
+2. `AnalizadorLexico.analizar()` → `List<Token>`; `Main.construirTablaSimbolos()` → `progfte.tab`; tokens + errores léxicos → `progfte.tok`. Los errores léxicos detienen las fases siguientes.
 3. `AnalizadorSintactico` (descendente recursivo) → AST de `NodoArbol` → `progfte.ast`
-4. `AnalizadorSemantico` (solo si no hay errores sintácticos) recorre el AST y construye **su propia** tabla de símbolos → `progfte.sem`
-5. `GeneradorCodigoIntermedio` (solo sin errores sintácticos ni semánticos) → `progfte.ci`
-6. `Optimizador` (Unidad 3) optimiza una copia de los cuádruplos → `progfte.opt` (en consola solo `resumenConsola()`)
-7. `Ejecutor` interpreta el AST con valores reales; errores de tiempo de ejecución (p. ej. división entre 0) se lanzan como `ErrorEjecucion`
+4. `AnalizadorSemantico` recorre el AST y construye **su propia** tabla de símbolos → `progfte.sem`
+5. `GeneradorCodigoIntermedio` → `progfte.ci`
+6. `Optimizador` (Unidad 3) optimiza una copia de los cuádruplos → `progfte.opt` (en consola solo `resumenConsola()`). Si `verificacionCorrecta()` es falso, la fase cuenta como fallida.
+7. `GeneradorCodigoObjeto` (Unidad 4) traduce los cuádruplos optimizados → `progfte.asm` + copia de `librerias.lib`, y `progfte.cob` (en consola solo `resumenConsola()`). Si no se genera, borra el `.asm`/`.cob` anteriores.
+8. `Ejecutor` interpreta el AST con valores reales (corre si léxico/sintáctico/semántico pasaron); errores de tiempo de ejecución (p. ej. división entre 0) se lanzan como `ErrorEjecucion` y se reportan sin invalidar la compilación
 
 `AnalizadorSemantico`, `GeneradorCodigoIntermedio` y `Ejecutor` recorren el mismo AST usando los mismos nombres de nodo como strings (`SENTENCIAS`, `ASIGNACION`, `CONDICIONAL`, `CICLO`, `IMPRESION`, `LECTURA`, `EXPR_LOGICA`, `EXPR_RELACIONAL`, `EXPRESION`, `TERMINO`, `OPERADOR`, `ID`, `CENT`, `CLIT`, `MENOS`, `NO`, `SENTENCIAS_ENTONCES/SINO/CICLO`, …). Si cambias la forma del árbol en `AnalizadorSintactico`, actualiza los tres recorridos.
 
@@ -61,3 +63,17 @@ No hay GUI: todo es consola + archivos. `GeneradorCodigoIntermedio.aTexto()` arm
   - Los temporales `tN` se asignan una sola vez; `copias` fusiona `t = expr; x = t` en `x = expr`, por eso los invariantes suelen tener como destino una variable del usuario.
   - Para calcular con constantes usar `InterpreteCuadruplos.operar()` (misma semántica que `Ejecutor`: `int` de Java, `y`/`o` sin cortocircuito).
 - **Métricas** (`MetricasCodigo`): cuádruplos, temporales, etiquetas y cuádruplos ejecutados por el intérprete (sin contar `etiq`; una copia cuenta igual que una operación).
+
+## Código objeto (Unidad 4)
+- **`GeneradorCodigoObjeto`**: `generar(cuadruplosOptimizados, tablaSemantico)` → texto del `.asm` para emu8086 (8086 de 16 bits, sintaxis MASM). `escribirAsm(ruta)` escribe en CP437 y copia `recursos/librerias.lib` junto al `.asm` (`REPLACE_EXISTING`). **No modificar `recursos/librerias.lib` sin preguntar** (macros `pushr popr gotoxy muestra cls getche lineaH lineaV marco centrar`).
+- **Estructura del `.asm`**: `#make_exe#`, `include 'librerias.lib'`, `DATOS SEGMENT`, `PILA SEGMENT STACK`, `CODIGO SEGMENT` con `INICIO:` (carga DS/ES), presentación (cls, marco, centrar, getche, cls), el programa (cada cuádruplo como comentario `; (i) ...` seguido de sus instrucciones), `DESPEDIDA:` ("Presiona una tecla para salir..." centrado en la fila del cursor + getche), `FIN_PROG:` (`MOV AH,4Ch / INT 21h`), rutinas de apoyo y `END INICIO`.
+- **Nombres**: variables `v_<nombre>` (saneado a ASCII: `año` → `v_a_F1o`; únicos sin distinguir mayúsculas porque MASM no las distingue), temporales `tN`, literales `c_N`, mensajes de lectura `m_<var>`, etiquetas del intermedio `LN` tal cual, internas `SIG_n`/`REL_n`/`DIV_n`.
+- **Tipos**: entero y booleano → `DW 0` (falso = 0, verdadero = 1); cadena → `DB 81 DUP('$')` (máximo `LARGO_CADENA` = 80). Los temporales nunca son cadena. Texto con `cadenaDB()`: CP437, y la comilla simple, el `$` y los acentos como bytes numéricos. Una constante fuera de 16 bits se trunca con `(short)` y genera advertencia.
+- **Traducción**: AX/BX = R1/R2 del Aho (DX en `IMUL`/`IDIV`, SI/DI para cadenas). `/` → `CWD + IDIV`, con `CMP BX,0 / JNE / JMP ERROR_DIV0` salvo divisor constante ≠ 0. Relacional → `CMP` + `MOV AX,1` + Jcc corto + `MOV AX,0`. Cadenas: `COPIAR_CAD`, `COMPARAR_CAD` (AX = -1/0/1 como `compareTo`). `ifFalse x goto L` → `CMP x,0 / JNE SIG / JMP L / SIG:`: el salto condicional solo brinca un `JMP`, así que nunca falla por distancia. `param` deja el argumento (AX para impdig, DX para cadenas y mensajes, DI para el búfer de leercad) y `call` hace `CALL IMP_DIG|IMP_CAD|LEER_DIG|LEER_CAD`.
+- **getReg (Aho 8.6)**: descriptores de AX/BX (`descriptores`) evitan recargar un valor que ya está en registro; se vacían en cada etiqueta `etiq` y en `goto`. Las rutinas conservan todos los registros salvo AX cuando lo devuelven (`LEER_DIG`, `COMPARAR_CAD`); si se cambia una rutina, mantener esa regla o vaciar los descriptores tras el CALL.
+- **Fusión** (`setFusion`, `-fusion`): `t = a rel b; ifFalse t goto L` → `CMP` + salto, sin guardar `t`, si `t` es temporal y solo aparece en esos dos cuádruplos. El `.cob` dice si estuvo activa y da el costo con y sin ella.
+- **Costos** (`costo(instruccion)`, Aho pág. 515): 1 + 1 por cada operando que no sea registro (memoria, inmediato o etiqueta destino de salto/CALL); etiquetas y notas valen 0; el prefijo `REP` no cuenta. Cada `Traduccion` (un cuádruplo) guarda sus `Instruccion` con texto, desarrollo, costo y descripción.
+- **Rutinas de apoyo** (`textoRutina`, solo las usadas, sin macros para poder costearlas): `IMP_DIG`, `IMP_CAD`, `LEER_DIG` (espacios y signo; si la entrada no es válida repite con el mismo mensaje que el `Ejecutor`), `LEER_CAD` (`INT 21h/0Ah`), `COPIAR_CAD`, `COMPARAR_CAD`, `ERROR_DIV0` (mensaje y `JMP DESPEDIDA`). Sus saltos condicionales deben quedar cerca (o usar salto inverso + JMP).
+- **Reporte `progfte.cob`** (`aTextoReporte()`): segmento de datos, cada cuádruplo con la tabla INSTRUCCIÓN | DESARROLLO | COSTO | DESCRIPCIÓN y su costo, resumen por cuádruplo, costo total, costo con/sin fusión, costo estático de las rutinas, advertencias y diferencias con Java.
+- **`VerificadorAsm`**: revisión estática (encabezado, segmentos/PROC balanceados, símbolos definidos una vez, destinos de saltos/CALL, operandos y argumentos de macro declarados, mnemónicos conocidos, saltos condicionales a ≤ 20 instrucciones). Si se emite un mnemónico nuevo, agregarlo a `MNEMONICOS` y a `pruebas/Simulador8086`.
+- **Diferencias con el `Ejecutor`**: el 8086 usa enteros de 16 bits (−32768..32767) y Java `int` de 32; los resultados fuera de rango dan la vuelta, y `-32768 / -1` provoca INT 0. Las cadenas se comparan por bytes CP437 (igual que Java en ASCII) y un `$` dentro de un literal corta su impresión.
