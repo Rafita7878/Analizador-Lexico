@@ -195,7 +195,14 @@ public class Main {
             // Trabaja sobre una copia de los cuádruplos; la lista original queda intacta.
             // Argumentos: -nombrePasada desactiva una pasada, -todas desactiva todas.
             Optimizador opt = new Optimizador();
-            opt.configurar(args).forEach(System.out::println);
+            // -fusion es de la Unidad 4 (código objeto); el resto va al optimizador
+            List<String> argsOpt = new ArrayList<>();
+            boolean fusion = true;
+            for (String a : args) {
+                if (a.equals("-fusion")) fusion = false;
+                else argsOpt.add(a);
+            }
+            opt.configurar(argsOpt.toArray(new String[0])).forEach(System.out::println);
             opt.optimizar(gen.getCuadruplos(), sem.getTablaSimbolos());
             // Entradas para verificar: progfte.in (un valor por línea) si existe,
             // si no, vectores automáticos de respaldo.
@@ -219,6 +226,7 @@ public class Main {
             // ── Unidad 4: Código objeto 8086 (progfte.asm) ──────────────────────
             // Parte de los cuádruplos YA optimizados.
             GeneradorCodigoObjeto gco = new GeneradorCodigoObjeto();
+            gco.setFusion(fusion);
             gco.generar(opt.getOptimizado(), sem.getTablaSimbolos());
             try {
                 gco.escribirAsm(Path.of(rutaAsm));
