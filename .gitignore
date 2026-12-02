@@ -19,3 +19,8 @@ out/
 *.sem
 *.ci
 *.opt
+
+# Salidas de la Unidad 4 (codigo objeto) y copia de la libreria de macros
+*.asm
+*.cob
+/librerias.lib

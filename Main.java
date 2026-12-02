@@ -37,6 +37,7 @@ public class Main {
         String rutaCodigoIntermedio = "progfte.ci";// CAMBIO: codigo de tres direcciones + tabla de cuadruplos
         String rutaOptimizado = "progfte.opt";// Unidad 3: codigo optimizado, bitacora y metricas
         String rutaEntradas = "progfte.in";// Unidad 3: entradas opcionales para verificar la optimizacion
+        String rutaAsm = "progfte.asm";// Unidad 4: codigo objeto 8086 para emu8086
 
         // Scanner compartido: se usa más adelante SOLO cuando la ejecución
         // real del programa (Ejecutor) llegue a un leerdig/leercad y necesite
@@ -213,6 +214,18 @@ public class Main {
                         + " (bloques, variables vivas y bitacora completa)");
             } catch (IOException e) {
                 System.out.println("ERROR: No se pudo escribir el archivo '" + rutaOptimizado + "'");
+            }
+
+            // ── Unidad 4: Código objeto 8086 (progfte.asm) ──────────────────────
+            // Parte de los cuádruplos YA optimizados.
+            GeneradorCodigoObjeto gco = new GeneradorCodigoObjeto();
+            gco.generar(opt.getOptimizado(), sem.getTablaSimbolos());
+            try {
+                gco.escribirAsm(Path.of(rutaAsm));
+                System.out.println("Codigo objeto generado     : " + rutaAsm
+                        + " (+ copia de " + GeneradorCodigoObjeto.ARCHIVO_LIBRERIA + ")");
+            } catch (IOException e) {
+                System.out.println("ERROR: No se pudo escribir '" + rutaAsm + "' o copiar la libreria: " + e.getMessage());
             }
         } else {
             System.out.println("\n=== CODIGO INTERMEDIO NO GENERADO — corrige los errores anteriores primero ===");
