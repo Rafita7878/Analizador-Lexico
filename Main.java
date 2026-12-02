@@ -38,6 +38,7 @@ public class Main {
         String rutaOptimizado = "progfte.opt";// Unidad 3: codigo optimizado, bitacora y metricas
         String rutaEntradas = "progfte.in";// Unidad 3: entradas opcionales para verificar la optimizacion
         String rutaAsm = "progfte.asm";// Unidad 4: codigo objeto 8086 para emu8086
+        String rutaCob = "progfte.cob";// Unidad 4: codigo objeto comentado + tabla de costos
 
         // Scanner compartido: se usa más adelante SOLO cuando la ejecución
         // real del programa (Ejecutor) llegue a un leerdig/leercad y necesite
@@ -228,12 +229,19 @@ public class Main {
             GeneradorCodigoObjeto gco = new GeneradorCodigoObjeto();
             gco.setFusion(fusion);
             gco.generar(opt.getOptimizado(), sem.getTablaSimbolos());
+            System.out.println("\n" + gco.resumenConsola());
             try {
                 gco.escribirAsm(Path.of(rutaAsm));
                 System.out.println("Codigo objeto generado     : " + rutaAsm
                         + " (+ copia de " + GeneradorCodigoObjeto.ARCHIVO_LIBRERIA + ")");
             } catch (IOException e) {
                 System.out.println("ERROR: No se pudo escribir '" + rutaAsm + "' o copiar la libreria: " + e.getMessage());
+            }
+            try {
+                Files.writeString(Path.of(rutaCob), gco.aTextoReporte());
+                System.out.println("Reporte de codigo objeto   : " + rutaCob + " (tabla de costos completa)");
+            } catch (IOException e) {
+                System.out.println("ERROR: No se pudo escribir el archivo '" + rutaCob + "'");
             }
         } else {
             System.out.println("\n=== CODIGO INTERMEDIO NO GENERADO — corrige los errores anteriores primero ===");

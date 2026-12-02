@@ -1159,6 +1159,158 @@ public class GeneradorCodigoObjeto {
         }
     }
 
+    // ══════════════════════════════════════════════════════════════════════════
+    //  REPORTE progfte.cob: código objeto comentado + tabla de costos
+    // ══════════════════════════════════════════════════════════════════════════
+
+    // Costo total del mismo programa con la fusión al revés (para comparar)
+    private int costoConFusion(boolean fusion) {
+        if (fusion == fusionActiva) return costoTotal();
+        GeneradorCodigoObjeto otro = new GeneradorCodigoObjeto();
+        otro.setFusion(fusion);
+        otro.generar(codigo, tablaSimbolos);
+        return otro.costoTotal();
+    }
+
+    public String aTextoReporte() {
+        StringBuilder sb = new StringBuilder();
+        String sep = "=".repeat(110) + "\n";
+        String div = "-".repeat(110) + "\n";
+        String fila = " %-28s | %-30s | %5s | %s%n";
+
+        sb.append(sep);
+        sb.append("  GENERACION DE CODIGO OBJETO 8086 (emu8086) — LENGUAJE RAFI\n");
+        sb.append("  Archivo: progfte.cob   (ensamblador: progfte.asm + ").append(ARCHIVO_LIBRERIA).append(")\n");
+        sb.append(sep).append("\n");
+
+        sb.append("  Fusion relacional + ifFalse : ").append(fusionActiva
+                ? "ACTIVA (desactivar con: java Main -fusion)" : "DESACTIVADA (argumento -fusion)").append("\n");
+        sb.append("  Cuadruplos fusionados       : ").append(fusionados.size()).append("\n\n");
+
+        sb.append("  Modelo de costos (Aho, pag. 515):\n");
+        sb.append("    costo = 1 por instruccion + 1 por cada operando en memoria o constante\n");
+        sb.append("    (inmediato, o direccion destino de un salto o CALL). Los registros no suman.\n");
+        sb.append("    Ej.: MOV AX, v_y = 2   ADD AX, BX = 1   MOV v_x, AX = 2   JMP L1 = 2   etiqueta = 0\n\n");
+        sb.append("  Registros: AX = R1 y BX = R2 del Aho; DX lo usan IMUL/IDIV (DX:AX); SI/DI apuntan a\n");
+        sb.append("  cadenas. Seleccion tipo getReg (Aho 8.6): descriptores de registro por bloque basico\n");
+        sb.append("  evitan recargar un valor que ya esta en AX/BX; se vacian en cada etiqueta.\n\n");
+
+        // ── Datos ──
+        sb.append(sep).append("  SEGMENTO DE DATOS\n").append(sep);
+        sb.append(String.format(" %-20s | %-14s | %-10s | %s%n", "NOMBRE RAFI", "NOMBRE ASM", "TIPO", "DEFINICION"));
+        sb.append(div);
+        for (Map.Entry<String, String[]> e : tablaSimbolos.entrySet()) {
+            String tipo = e.getValue()[0];
+            sb.append(String.format(" %-20s | %-14s | %-10s | %s%n", e.getKey(), nombresAsm.get(e.getKey()), tipo,
+                    tipo.equals("cadena") ? "DB " + (LARGO_CADENA + 1) + " DUP('$')" : "DW 0"));
+        }
+        for (String t : temporales) {
+            sb.append(String.format(" %-20s | %-14s | %-10s | %s%n", t, nombresAsm.get(t), "temporal", "DW 0"));
+        }
+        for (Map.Entry<String, String> e : literales.entrySet()) {
+            sb.append(String.format(" %-20s | %-14s | %-10s | %s%n", abreviar(e.getKey(), 20), e.getValue(),
+                    "literal", "DB '...', '$'"));
+        }
+        sb.append("\n");
+
+        // ── Código objeto comentado + tabla de costos ──
+        sb.append(sep).append("  CODIGO OBJETO Y TABLA DE COSTOS (cada cuadruplo seguido de sus instrucciones)\n").append(sep);
+        for (Traduccion t : traducciones) {
+            sb.append(String.format("(%d) %s%n", t.indice, t.cuadruplo.aTresDirecciones().trim()));
+            if (t.instrucciones.isEmpty()) sb.append("     (no genera instrucciones)\n");
+            else {
+                sb.append(String.format(fila, "INSTRUCCION", "DESARROLLO", "COSTO", "DESCRIPCION"));
+                for (Instruccion ins : t.instrucciones) {
+                    switch (ins.clase) {
+                        case ETIQUETA:
+                            sb.append(String.format(fila, ins.texto + ":", "", "0", ins.descripcion));
+                            break;
+                        case NOTA:
+                            sb.append("   * ").append(ins.texto).append("\n");
+                            break;
+                        default:
+                            sb.append(String.format(fila, ins.texto, abreviar(ins.desarrollo, 30),
+                                    ins.costo, ins.descripcion));
+                    }
+                }
+            }
+            sb.append(String.format("     Costo del cuadruplo: %d%n%n", t.costo()));
+        }
+
+        // ── Resumen por cuádruplo ──
+        sb.append(sep).append("  RESUMEN DE COSTOS POR CUADRUPLO\n").append(sep);
+        sb.append(String.format(" %-4s | %-40s | %-13s | %s%n", "No.", "CUADRUPLO", "INSTRUCCIONES", "COSTO"));
+        sb.append(div);
+        for (Traduccion t : traducciones) {
+            sb.append(String.format(" %-4d | %-40s | %-13d | %d%n", t.indice,
+                    abreviar(t.cuadruplo.aTresDirecciones().trim(), 40), t.numInstrucciones(), t.costo()));
+        }
+        sb.append(div);
+        sb.append(String.format("  Total de cuadruplos        : %d%n", traducciones.size()));
+        sb.append(String.format("  Total de instrucciones     : %d%n", totalInstrucciones()));
+        sb.append(String.format("  COSTO TOTAL DEL PROGRAMA   : %d%n", costoTotal()));
+        int con = costoConFusion(true), sin = costoConFusion(false);
+        sb.append(String.format("  Costo con fusion           : %d%n", con));
+        sb.append(String.format("  Costo sin fusion           : %d   (ahorro de la fusion: %d)%n%n", sin, sin - con));
+
+        // ── Rutinas de apoyo ──
+        Set<String> usadas = rutinasUsadas();
+        sb.append(sep).append("  RUTINAS DE APOYO (costo estatico, aparte del costo del programa)\n").append(sep);
+        if (usadas.isEmpty()) sb.append("  El programa no usa rutinas de apoyo.\n");
+        int totalRutinas = 0;
+        for (String r : usadas) {
+            List<String> ins = instruccionesRutina(r);
+            int c = 0;
+            for (String i : ins) c += costo(i);
+            totalRutinas += c;
+            sb.append(String.format("  %-13s %3d instrucciones, costo %4d   %s%n", r, ins.size(), c, descripcionRutina(r)));
+        }
+        if (!usadas.isEmpty()) {
+            sb.append(String.format("  Costo estatico de las rutinas: %d%n%n", totalRutinas));
+            for (String r : usadas) {
+                sb.append(div).append("  ").append(r).append("\n").append(div);
+                for (String i : instruccionesRutina(r)) sb.append(String.format("   %-28s  costo %d%n", i, costo(i)));
+            }
+        }
+        sb.append("\n");
+
+        // ── Advertencias y notas ──
+        sb.append(sep).append("  ADVERTENCIAS\n").append(sep);
+        if (advertencias.isEmpty()) sb.append("  Sin advertencias.\n");
+        for (String a : advertencias) sb.append("  - ").append(a).append("\n");
+        sb.append("\n");
+        sb.append(sep).append("  DIFERENCIAS CON EL EJECUTOR (Java)\n").append(sep);
+        sb.append("  - Enteros: Java usa int de 32 bits; el 8086 registros de 16 bits (-32768 a 32767).\n");
+        sb.append("    Un resultado mayor a 32767 o menor a -32768 da la vuelta (p. ej. 32767 + 1 = -32768),\n");
+        sb.append("    asi que los programas que se salen de ese rango imprimen otra cosa que el Ejecutor.\n");
+        sb.append("  - -32768 / -1 desborda IDIV y el 8086 lanza la interrupcion 0 (error de division).\n");
+        sb.append("  - leerdig: un numero fuera de rango se acepta pero da la vuelta a 16 bits.\n");
+        sb.append("  - Cadenas: maximo ").append(LARGO_CADENA).append(" caracteres; terminan en '$', que no puede\n");
+        sb.append("    imprimirse dentro de una cadena. Las comparaciones usan los bytes CP437 (igual que\n");
+        sb.append("    compareTo de Java para texto ASCII).\n");
+        return sb.toString();
+    }
+
+    private static String abreviar(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max - 3) + "...";
+    }
+
+    public String resumenConsola() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("=== CODIGO OBJETO 8086 (emu8086) ===\n");
+        sb.append(String.format("  Cuadruplos traducidos : %d%n", traducciones.size()));
+        sb.append(String.format("  Instrucciones         : %d%n", totalInstrucciones()));
+        sb.append(String.format("  Costo total (Aho)     : %d%n", costoTotal()));
+        sb.append(String.format("  Fusion rel.+ifFalse   : %s (%d fusionados)%n",
+                fusionActiva ? "activa" : "desactivada", fusionados.size()));
+        Set<String> usadas = rutinasUsadas();
+        sb.append("  Rutinas de apoyo      : ").append(usadas.isEmpty() ? "ninguna" : String.join(", ", usadas)).append("\n");
+        if (!advertencias.isEmpty()) {
+            sb.append("  Advertencias          : ").append(advertencias.size()).append(" (ver progfte.cob)\n");
+        }
+        return sb.toString();
+    }
+
     // ── Archivos ──────────────────────────────────────────────────────────────
     // Escribe el .asm y copia librerias.lib junto a él (emu8086 busca el
     // include en la carpeta del archivo fuente).
