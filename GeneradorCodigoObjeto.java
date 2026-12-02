@@ -344,6 +344,26 @@ public class GeneradorCodigoObjeto {
                 sb.append(declaracion(e.getValue(), cadenaDB(texto), null));
             }
         }
+
+        Set<String> usadas = rutinasUsadas();
+        if (!usadas.isEmpty()) sb.append("\n    ; --- Datos de las rutinas de apoyo ---\n");
+        if (usadas.contains("ERROR_DIV0")) {
+            sb.append(declaracion("MSG_DIV0", cadenaDB("Error en tiempo de ejecución: "
+                    + InterpreteCuadruplos.MENSAJE_DIV_CERO), null));
+            sb.append(declaracion("MSG_DETENIDA", cadenaDB("Ejecución detenida."), null));
+        }
+        if (usadas.contains("LEER_DIG") || usadas.contains("LEER_CAD")) {
+            // Búfer de INT 21h/0Ah: [máximo][leídos][caracteres...]
+            sb.append(declaracion("BUF_LECTURA", "DB " + (LARGO_CADENA + 1) + ", 0, "
+                    + (LARGO_CADENA + 1) + " DUP(0)", "bufer de INT 21h/0Ah"));
+        }
+        if (usadas.contains("LEER_DIG")) {
+            sb.append(declaracion("MSG_INVALIDO",
+                    cadenaDB("  Eso no es un número entero válido, intenta de nuevo."), null));
+            sb.append(declaracion("LDIG_MSG", "DW 0", "direccion del mensaje de leerdig"));
+            sb.append(declaracion("LDIG_NEG", "DB 0", "1 si el numero leido es negativo"));
+            sb.append(declaracion("LDIG_HAY", "DB 0", "1 si se leyo al menos un digito"));
+        }
         sb.append("DATOS ENDS\n\n");
     }
 
@@ -390,10 +410,13 @@ public class GeneradorCodigoObjeto {
         sb.append("    ; ").append("=".repeat(60)).append("\n");
         generarPrograma(sb);
 
+        sb.append("DESPEDIDA:\n");
         generarDespedida(sb);
         sb.append("FIN_PROG:\n");
         sb.append("    MOV AH, 4Ch\n");
         sb.append("    INT 21h\n\n");
+
+        generarRutinas(sb);
 
         sb.append("CODIGO ENDS\n");
         sb.append("END INICIO\n");
@@ -503,6 +526,7 @@ public class GeneradorCodigoObjeto {
     //   MOV AX, v_y → 2     ADD AX, BX → 1     MOV v_x, AX → 2     JMP L1 → 2
     public static int costo(String instruccion) {
         String s = instruccion.trim();
+        if (s.toUpperCase().startsWith("REP ")) s = s.substring(4).trim(); // el prefijo no es operando
         int esp = s.indexOf(' ');
         if (esp < 0) return 1;                      // CWD, RET...
         int costo = 1;
@@ -800,6 +824,339 @@ public class GeneradorCodigoObjeto {
         sb.append("    INT 10h\n");
         sb.append("    centrar DH, MSG_SALIR\n");
         sb.append("    getche\n");
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  RUTINAS DE APOYO (PROC al final del segmento de código)
+    // ══════════════════════════════════════════════════════════════════════════
+    // Solo se emiten las que el programa usa. Usan instrucciones simples (sin
+    // macros) para poder calcular su costo, y conservan todos los registros
+    // salvo AX cuando es el valor devuelto (LEER_DIG, COMPARAR_CAD): por eso los
+    // descriptores de registro siguen valiendo después de un CALL.
+    // Los saltos condicionales internos son cortos y llegan a lo sumo unas
+    // pocas instrucciones; los que cruzan la rutina usan salto inverso + JMP.
+
+    private static final List<String> ORDEN_RUTINAS = List.of(
+            "IMP_DIG", "IMP_CAD", "LEER_DIG", "LEER_CAD", "COPIAR_CAD", "COMPARAR_CAD", "ERROR_DIV0");
+
+    // Rutinas a las que llama (CALL) o salta (JMP ERROR_DIV0) el programa traducido
+    public Set<String> rutinasUsadas() {
+        Set<String> usadas = new LinkedHashSet<>();
+        for (Traduccion t : traducciones) {
+            for (Instruccion ins : t.instrucciones) {
+                if (ins.clase != Instruccion.Clase.INSTRUCCION) continue;
+                String[] p = ins.texto.split("\\s+");
+                if (p.length == 2 && (p[0].equals("CALL") || p[0].equals("JMP")) && ORDEN_RUTINAS.contains(p[1])) {
+                    usadas.add(p[1]);
+                }
+            }
+        }
+        Set<String> ordenadas = new LinkedHashSet<>();
+        for (String r : ORDEN_RUTINAS) if (usadas.contains(r)) ordenadas.add(r);
+        return ordenadas;
+    }
+
+    private void generarRutinas(StringBuilder sb) {
+        Set<String> usadas = rutinasUsadas();
+        if (usadas.isEmpty()) return;
+        sb.append("; ").append("=".repeat(70)).append("\n");
+        sb.append(";  Rutinas de apoyo\n");
+        sb.append("; ").append("=".repeat(70)).append("\n");
+        for (String r : usadas) sb.append(textoRutina(r)).append("\n");
+    }
+
+    // Instrucciones (sin etiquetas, comentarios ni PROC/ENDP) de una rutina,
+    // para la tabla de costos
+    public static List<String> instruccionesRutina(String nombre) {
+        List<String> r = new ArrayList<>();
+        for (String linea : textoRutina(nombre).split("\n")) {
+            String s = linea;
+            int pc = s.indexOf(';');
+            if (pc >= 0 && !s.substring(0, pc).contains("'")) s = s.substring(0, pc);
+            s = s.trim();
+            if (s.isEmpty() || s.endsWith(":") || s.endsWith(" PROC") || s.endsWith(" ENDP")) continue;
+            r.add(s);
+        }
+        return r;
+    }
+
+    public static String descripcionRutina(String nombre) {
+        switch (nombre) {
+            case "IMP_DIG":      return "Imprime AX como entero con signo + salto de linea";
+            case "IMP_CAD":      return "Imprime la cadena de DX ('$') + salto de linea";
+            case "LEER_DIG":     return "Muestra el mensaje de DX y lee un entero en AX (repite si es invalido)";
+            case "LEER_CAD":     return "Muestra el mensaje de DX y lee una cadena en el bufer DI";
+            case "COPIAR_CAD":   return "Copia la cadena SI al bufer DI (hasta " + LARGO_CADENA + " caracteres)";
+            case "COMPARAR_CAD": return "Compara las cadenas SI y DI: AX = -1, 0 o 1";
+            case "ERROR_DIV0":   return "Mensaje de division entre cero y fin del programa";
+            default:             return "";
+        }
+    }
+
+    public static String textoRutina(String nombre) {
+        switch (nombre) {
+            case "IMP_DIG": return String.join("\n",
+                    "; Imprime AX como entero con signo y salta de linea",
+                    "IMP_DIG PROC",
+                    "    PUSH AX",
+                    "    PUSH BX",
+                    "    PUSH CX",
+                    "    PUSH DX",
+                    "    CMP AX, 0",
+                    "    JGE IMPD_POSITIVO",
+                    "    PUSH AX",
+                    "    MOV DL, '-'",
+                    "    MOV AH, 02h",
+                    "    INT 21h",
+                    "    POP AX",
+                    "    NEG AX                   ; -32768 queda 8000h: DIV sin signo lo trata como 32768",
+                    "IMPD_POSITIVO:",
+                    "    XOR CX, CX               ; CX = cantidad de digitos",
+                    "    MOV BX, 10",
+                    "IMPD_DIVIDE:",
+                    "    XOR DX, DX",
+                    "    DIV BX                   ; AX = AX / 10, DX = residuo (digito)",
+                    "    PUSH DX",
+                    "    INC CX",
+                    "    CMP AX, 0",
+                    "    JNE IMPD_DIVIDE",
+                    "IMPD_ESCRIBE:",
+                    "    POP DX",
+                    "    ADD DL, '0'",
+                    "    MOV AH, 02h",
+                    "    INT 21h",
+                    "    LOOP IMPD_ESCRIBE",
+                    "    LEA DX, SALTO",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    POP DX",
+                    "    POP CX",
+                    "    POP BX",
+                    "    POP AX",
+                    "    RET",
+                    "IMP_DIG ENDP");
+            case "IMP_CAD": return String.join("\n",
+                    "; Imprime la cadena (terminada en '$') que apunta DX y salta de linea",
+                    "IMP_CAD PROC",
+                    "    PUSH AX",
+                    "    PUSH DX",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    LEA DX, SALTO",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    POP DX",
+                    "    POP AX",
+                    "    RET",
+                    "IMP_CAD ENDP");
+            case "LEER_DIG": return String.join("\n",
+                    "; Muestra el mensaje de DX y lee un entero con signo (devuelve AX).",
+                    "; Acepta espacios alrededor y signo + o -; si la entrada no es un",
+                    "; entero, avisa y vuelve a pedirlo (igual que el Ejecutor). Los",
+                    "; valores fuera de -32768..32767 dan la vuelta (16 bits).",
+                    "LEER_DIG PROC",
+                    "    PUSH BX",
+                    "    PUSH CX",
+                    "    PUSH DX",
+                    "    PUSH SI",
+                    "    MOV LDIG_MSG, DX",
+                    "LDIG_PEDIR:",
+                    "    MOV DX, LDIG_MSG",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    LEA DX, BUF_LECTURA",
+                    "    MOV AH, 0Ah              ; lectura con eco, termina con Enter",
+                    "    INT 21h",
+                    "    LEA DX, SALTO",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    LEA SI, BUF_LECTURA",
+                    "    XOR CH, CH",
+                    "    MOV CL, [SI+1]           ; CX = caracteres leidos",
+                    "    ADD SI, 2",
+                    "    XOR AX, AX               ; AX = acumulador",
+                    "    MOV LDIG_NEG, 0",
+                    "    MOV LDIG_HAY, 0",
+                    "LDIG_ESPACIO1:",
+                    "    CMP CX, 0",
+                    "    JNE LDIG_HAY_ESPACIO",
+                    "    JMP LDIG_FIN             ; cruza la rutina: JMP sin limite de distancia",
+                    "LDIG_HAY_ESPACIO:",
+                    "    CMP BYTE PTR [SI], ' '",
+                    "    JNE LDIG_SIGNO",
+                    "    INC SI",
+                    "    DEC CX",
+                    "    JMP LDIG_ESPACIO1",
+                    "LDIG_SIGNO:",
+                    "    CMP BYTE PTR [SI], '-'",
+                    "    JNE LDIG_MAS",
+                    "    MOV LDIG_NEG, 1",
+                    "    JMP LDIG_QUITA_SIGNO",
+                    "LDIG_MAS:",
+                    "    CMP BYTE PTR [SI], '+'",
+                    "    JNE LDIG_DIGITO",
+                    "LDIG_QUITA_SIGNO:",
+                    "    INC SI",
+                    "    DEC CX",
+                    "LDIG_DIGITO:",
+                    "    CMP CX, 0",
+                    "    JNE LDIG_HAY_CARACTER",
+                    "    JMP LDIG_FIN",
+                    "LDIG_HAY_CARACTER:",
+                    "    MOV BL, [SI]",
+                    "    CMP BL, '0'",
+                    "    JB LDIG_ESPACIO2",
+                    "    CMP BL, '9'",
+                    "    JA LDIG_ESPACIO2",
+                    "    SUB BL, '0'",
+                    "    XOR BH, BH",
+                    "    PUSH BX",
+                    "    MOV BX, 10",
+                    "    MUL BX                   ; AX = AX * 10 (DX se descarta)",
+                    "    POP BX",
+                    "    ADD AX, BX               ; AX = AX + digito",
+                    "    MOV LDIG_HAY, 1",
+                    "    INC SI",
+                    "    DEC CX",
+                    "    JMP LDIG_DIGITO",
+                    "LDIG_ESPACIO2:",
+                    "    CMP BYTE PTR [SI], ' '   ; despues del numero solo se aceptan espacios",
+                    "    JNE LDIG_INVALIDO",
+                    "    INC SI",
+                    "    DEC CX",
+                    "    CMP CX, 0",
+                    "    JNE LDIG_ESPACIO2",
+                    "LDIG_FIN:",
+                    "    CMP LDIG_HAY, 1",
+                    "    JNE LDIG_INVALIDO",
+                    "    CMP LDIG_NEG, 1",
+                    "    JNE LDIG_LISTO",
+                    "    NEG AX",
+                    "LDIG_LISTO:",
+                    "    POP SI",
+                    "    POP DX",
+                    "    POP CX",
+                    "    POP BX",
+                    "    RET",
+                    "LDIG_INVALIDO:",
+                    "    LEA DX, MSG_INVALIDO",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    LEA DX, SALTO",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    JMP LDIG_PEDIR",
+                    "LEER_DIG ENDP");
+            case "LEER_CAD": return String.join("\n",
+                    "; Muestra el mensaje de DX y lee una cadena en el bufer que apunta DI",
+                    "; (hasta " + LARGO_CADENA + " caracteres, se termina con '$')",
+                    "LEER_CAD PROC",
+                    "    PUSH AX",
+                    "    PUSH CX",
+                    "    PUSH DX",
+                    "    PUSH SI",
+                    "    PUSH DI",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    LEA DX, BUF_LECTURA",
+                    "    MOV AH, 0Ah              ; lectura con eco, termina con Enter",
+                    "    INT 21h",
+                    "    LEA DX, SALTO",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    LEA SI, BUF_LECTURA",
+                    "    XOR CH, CH",
+                    "    MOV CL, [SI+1]           ; CX = caracteres leidos",
+                    "    ADD SI, 2",
+                    "    CLD",
+                    "    REP MOVSB                ; copia DS:SI -> ES:DI",
+                    "    MOV BYTE PTR [DI], '$'",
+                    "    POP DI",
+                    "    POP SI",
+                    "    POP DX",
+                    "    POP CX",
+                    "    POP AX",
+                    "    RET",
+                    "LEER_CAD ENDP");
+            case "COPIAR_CAD": return String.join("\n",
+                    "; Copia la cadena de SI al bufer de DI (hasta " + LARGO_CADENA + " caracteres + '$')",
+                    "COPIAR_CAD PROC",
+                    "    PUSH AX",
+                    "    PUSH CX",
+                    "    PUSH SI",
+                    "    PUSH DI",
+                    "    MOV CX, " + LARGO_CADENA,
+                    "COPC_SIGUIENTE:",
+                    "    MOV AL, [SI]",
+                    "    CMP AL, '$'",
+                    "    JE COPC_FIN",
+                    "    MOV [DI], AL",
+                    "    INC SI",
+                    "    INC DI",
+                    "    LOOP COPC_SIGUIENTE",
+                    "COPC_FIN:",
+                    "    MOV BYTE PTR [DI], '$'",
+                    "    POP DI",
+                    "    POP SI",
+                    "    POP CX",
+                    "    POP AX",
+                    "    RET",
+                    "COPIAR_CAD ENDP");
+            case "COMPARAR_CAD": return String.join("\n",
+                    "; Compara las cadenas de SI y DI como compareTo de Java:",
+                    "; AX = -1 (SI < DI), 0 (iguales) o 1 (SI > DI); un prefijo es menor",
+                    "COMPARAR_CAD PROC",
+                    "    PUSH BX",
+                    "    PUSH SI",
+                    "    PUSH DI",
+                    "COMC_SIGUIENTE:",
+                    "    MOV AL, [SI]",
+                    "    MOV BL, [DI]",
+                    "    CMP AL, '$'",
+                    "    JE COMC_FIN_PRIMERA",
+                    "    CMP BL, '$'",
+                    "    JE COMC_MAYOR            ; la segunda termino antes",
+                    "    CMP AL, BL",
+                    "    JB COMC_MENOR",
+                    "    JA COMC_MAYOR",
+                    "    INC SI",
+                    "    INC DI",
+                    "    JMP COMC_SIGUIENTE",
+                    "COMC_FIN_PRIMERA:",
+                    "    CMP BL, '$'",
+                    "    JE COMC_IGUAL",
+                    "COMC_MENOR:",
+                    "    MOV AX, -1",
+                    "    JMP COMC_SALIR",
+                    "COMC_IGUAL:",
+                    "    MOV AX, 0",
+                    "    JMP COMC_SALIR",
+                    "COMC_MAYOR:",
+                    "    MOV AX, 1",
+                    "COMC_SALIR:",
+                    "    POP DI",
+                    "    POP SI",
+                    "    POP BX",
+                    "    RET",
+                    "COMPARAR_CAD ENDP");
+            case "ERROR_DIV0": return String.join("\n",
+                    "; Division entre cero: mismo mensaje que el Ejecutor y fin del programa",
+                    "ERROR_DIV0:",
+                    "    LEA DX, MSG_DIV0",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    LEA DX, SALTO",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    LEA DX, MSG_DETENIDA",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    LEA DX, SALTO",
+                    "    MOV AH, 09h",
+                    "    INT 21h",
+                    "    JMP DESPEDIDA");
+            default: throw new IllegalArgumentException("Rutina desconocida: " + nombre);
+        }
     }
 
     // ── Archivos ──────────────────────────────────────────────────────────────
