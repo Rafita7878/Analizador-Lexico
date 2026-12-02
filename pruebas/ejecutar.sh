@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compila el compilador RAFI + el arnés de pruebas en out/pruebas y ejecuta
+# Compila el compilador RAFI + el arnés de pruebas (y el simulador 8086) en out/pruebas y ejecuta
 # todas las pruebas de pruebas/*/progfte.txt.
 #
 #   pruebas/ejecutar.sh              todas las pruebas, resumen
@@ -9,5 +9,5 @@
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p out/pruebas
-javac -encoding UTF-8 -d out/pruebas *.java pruebas/Pruebas.java
+javac -encoding UTF-8 -d out/pruebas *.java pruebas/Pruebas.java pruebas/Simulador8086.java
 java -cp out/pruebas Pruebas "$@"

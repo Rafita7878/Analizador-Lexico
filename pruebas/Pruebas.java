@@ -15,6 +15,8 @@ import java.util.*;
 //      → valida que la optimización no cambió la salida.
 //   3. Código objeto: genera el .asm en out/pruebas/asm/<prueba>/ (con la copia
 //      de librerias.lib) y lo revisa con VerificadorAsm.
+//   4. Simulador8086 (el .asm)  vs  InterpreteCuadruplos (cuádruplos optimizados)
+//      con las mismas entradas → valida que el código objeto imprime lo mismo.
 //
 // Se comparan las líneas impresas y el mensaje de error de ejecución (los
 // cuádruplos no guardan renglón/columna, así que esos datos no se comparan).
@@ -150,6 +152,28 @@ public class Pruebas {
                 erroresAsm.isEmpty() ? "CORRECTO" : "CON ERRORES", gco.totalInstrucciones(),
                 gco.costoTotal(), fusion ? "activa" : "desactivada");
         for (String e : erroresAsm) System.out.println("    " + e);
+
+        // ── 4. Simulador 8086 vs intérprete (cuádruplos optimizados) ────────
+        List<InterpreteCuadruplos.FuenteEntradas> fuentes = new ArrayList<>();
+        List<InterpreteCuadruplos.FuenteEntradas> fuentesSim = new ArrayList<>();
+        if (entradas != null) {
+            fuentes.add(InterpreteCuadruplos.deLista("progfte.in", entradas));
+            fuentesSim.add(InterpreteCuadruplos.deLista("progfte.in", entradas));
+        } else {
+            fuentes.addAll(InterpreteCuadruplos.vectoresAutomaticos());
+            fuentesSim.addAll(InterpreteCuadruplos.vectoresAutomaticos());
+        }
+        for (int k = 0; k < fuentes.size(); k++) {
+            List<String> obsInt = new InterpreteCuadruplos(sem.getTablaSimbolos())
+                    .ejecutar(optimizado, fuentes.get(k)).observable();
+            Simulador8086 sim = new Simulador8086(gco.getAsm()).ejecutar(fuentesSim.get(k));
+            List<String> obsSim = sim.observable();
+            boolean igual = obsInt.equals(obsSim);
+            ok &= igual;
+            System.out.printf("  8086 simulado vs interprete [%-11s]: %-9s pasos 8086 %d%n",
+                    fuentes.get(k).nombre(), igual ? "IGUAL" : "DIFERENTE", sim.getPasos());
+            if (verbose || !igual) ladoALado("INTERPRETE (optimizado)", obsInt, "8086 SIMULADO", obsSim);
+        }
         return ok;
     }
 
