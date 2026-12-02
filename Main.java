@@ -12,7 +12,10 @@
  * 7. Muestra el resultado en consola
  * 8. Analisis sintactico (progfte.ast) y semantico (progfte.sem)
  * 9. Genera el codigo intermedio: codigo de tres direcciones y cuadruplos (progfte.ci)
- * 10. Ejecuta el programa
+ * 10. Optimiza el codigo intermedio (progfte.opt)
+ * 11. Genera el codigo objeto 8086 para emu8086 (progfte.asm) y su tabla de costos (progfte.cob)
+ * 12. Ejecuta el programa
+ * 13. Reporte por fase: exito, errores (renglon/token) o "no ejecutada por errores previos"
  */
 import java.util.List;
 import java.util.ArrayList;
@@ -110,64 +113,73 @@ public class Main {
             System.out.println("ERROR: No se pudo escribir el archivo '" + rutaTokens + "'");
         }
 
-        // ── Ejecutar el analizador sintáctico ────────────────────────────────────
-        AnalizadorSintactico sint = new AnalizadorSintactico(tokens, tablaSimbolos);
-        NodoArbol arbol = sint.analizar();
-        List<ErrorSintactico> erroresSint = sint.getErrores();
+        // ── Reporte por fase (Nota 1 del profesor) ───────────────────────────────
+        // Todas las fases corren en este mismo proceso. Si una fase falla, las
+        // siguientes se reportan como "no ejecutada por errores previos".
+        ReporteFases reporte = new ReporteFases();
+        reporte.resultado("Lexico", alex.getErrores(), "Sin errores lexicos (" + tokens.size() + " tokens)");
 
-        // ── Árbol SOLO si no hay errores sintácticos ──────────────────────────────
-        if (!sint.tieneErrores()) {
-            try {
-                Files.writeString(Path.of("progfte.ast"), arbol.aTexto(""));
-                System.out.println("Arbol generado: progfte.ast");
-            } catch (IOException e) {
-                System.out.println("ERROR: No se pudo escribir el arbol");
+        // ── Ejecutar el analizador sintáctico — SOLO si no hay errores léxicos ──
+        AnalizadorSintactico sint = null;
+        NodoArbol arbol = null;
+        if (reporte.puedeEjecutar("Sintactico")) {
+            sint = new AnalizadorSintactico(tokens, tablaSimbolos);
+            arbol = sint.analizar();
+            List<ErrorSintactico> erroresSint = sint.getErrores();
+
+            // ── Árbol SOLO si no hay errores sintácticos ──────────────────────────
+            if (!sint.tieneErrores()) {
+                try {
+                    Files.writeString(Path.of("progfte.ast"), arbol.aTexto(""));
+                    System.out.println("Arbol generado: progfte.ast");
+                } catch (IOException e) {
+                    System.out.println("ERROR: No se pudo escribir el arbol");
+                }
+            } else {
+                System.out.println("\n=== ARBOL NO GENERADO — el programa contiene errores sintacticos ===");
             }
+
+            System.out.println("\n=== ERRORES SINTACTICOS ===");
+            if (erroresSint.isEmpty()) {
+                System.out.println("Sin errores sintacticos.");
+            } else {
+                erroresSint.forEach(System.out::println);
+            }
+            List<String> textos = new ArrayList<>();
+            erroresSint.forEach(e -> textos.add(e.toString()));
+            reporte.resultado("Sintactico", textos, "Sin errores sintacticos (arbol en progfte.ast)");
         } else {
-            System.out.println("\n=== ARBOL NO GENERADO — el programa contiene errores sintacticos ===");
+            System.out.println("\n=== ANALISIS SINTACTICO NO REALIZADO — corrige primero los errores lexicos (progfte.tok) ===");
         }
 
-        // ── Mostrar errores sintácticos ───────────────────────────────────────────
-        System.out.println("\n=== ERRORES SINTACTICOS ===");
-        if (erroresSint.isEmpty()) {
-            System.out.println("Sin errores sintacticos.");
-        } else {
-            erroresSint.forEach(System.out::println);
-        }
-
-        // ── Ejecutar el analizador semántico — SOLO si no hay errores sintácticos ──
+        // ── Ejecutar el analizador semántico — SOLO si las fases previas pasaron ──
         // El semántico recorre el mismo árbol (arbol) que ya construyó el sintáctico
         // y construye su propia tabla de símbolos a partir del AST (ver
         // AnalizadorSemantico.verificarDeclaraciones), en vez de reutilizar
         // tablaSimbolos, para poder detectar variables declaradas dos veces
         // como un error semántico real, con línea y columna.
         AnalizadorSemantico sem = new AnalizadorSemantico();
-        List<ErrorSemantico> erroresSem = new ArrayList<>();
-        if (!sint.tieneErrores()) {
-            sem.analizar(arbol);
-            erroresSem = sem.getErrores();
-        }
-
-        System.out.println("\n=== ERRORES SEMANTICOS ===");
-        if (sint.tieneErrores()) {
-            System.out.println("No se ejecutó el análisis semántico — corrige primero los errores sintácticos.");
-        } else if (erroresSem.isEmpty()) {
-            System.out.println("Sin errores semanticos.");
-        } else {
-            erroresSem.forEach(System.out::println);
-        }
-
-        // ── Generar archivo progfte.sem con el resultado del análisis semántico ──
         StringBuilder sbSem = new StringBuilder();
         sbSem.append("=".repeat(65)).append("\n");
         sbSem.append("  ANALIZADOR SEMANTICO — LENGUAJE RAFI\n");
         sbSem.append("=".repeat(65)).append("\n\n");
-        if (sint.tieneErrores()) {
-            sbSem.append("No se ejecutó el análisis semántico — hay errores sintácticos previos.\n");
-        } else if (erroresSem.isEmpty()) {
-            sbSem.append("Sin errores semanticos. El programa es semánticamente correcto.\n");
+        System.out.println("\n=== ERRORES SEMANTICOS ===");
+        if (reporte.puedeEjecutar("Semantico")) {
+            sem.analizar(arbol);
+            List<ErrorSemantico> erroresSem = sem.getErrores();
+            if (erroresSem.isEmpty()) {
+                System.out.println("Sin errores semanticos.");
+                sbSem.append("Sin errores semanticos. El programa es semánticamente correcto.\n");
+            } else {
+                erroresSem.forEach(System.out::println);
+                for (ErrorSemantico e : erroresSem) sbSem.append(e.toString()).append("\n");
+            }
+            List<String> textos = new ArrayList<>();
+            erroresSem.forEach(e -> textos.add(e.toString()));
+            reporte.resultado("Semantico", textos, "Sin errores semanticos (progfte.sem)");
         } else {
-            for (ErrorSemantico e : erroresSem) sbSem.append(e.toString()).append("\n");
+            System.out.println("No se ejecutó el análisis semántico — corrige primero los errores anteriores.");
+            sbSem.append("No se ejecutó el análisis semántico — hay errores léxicos o sintácticos previos.\n");
         }
         try {
             Files.writeString(Path.of("progfte.sem"), sbSem.toString());
@@ -175,34 +187,42 @@ public class Main {
         } catch (IOException e) {
             System.out.println("ERROR: No se pudo escribir el archivo 'progfte.sem'");
         }
+        boolean programaValido = !reporte.hayErrores(); // léxico, sintáctico y semántico correctos
 
-        // ── CAMBIO: Generar código intermedio — SOLO si no hay errores ──────────
-        // sintácticos ni semánticos. Recorre el mismo AST y produce el código de
-        // tres direcciones y la tabla de cuádruplos en progfte.ci. Se hace ANTES
-        // de ejecutar para que no dependa de lo que el usuario teclee.
-        if (!sint.tieneErrores() && erroresSem.isEmpty()) {
-            GeneradorCodigoIntermedio gen = new GeneradorCodigoIntermedio();
+        // ── CAMBIO: Generar código intermedio — SOLO si no hay errores previos ──
+        // Recorre el mismo AST y produce el código de tres direcciones y la
+        // tabla de cuádruplos en progfte.ci. Se hace ANTES de ejecutar para que
+        // no dependa de lo que el usuario teclee.
+        GeneradorCodigoIntermedio gen = null;
+        if (reporte.puedeEjecutar("Codigo intermedio")) {
+            gen = new GeneradorCodigoIntermedio();
             gen.generar(arbol);
             String contenidoCI = gen.aTexto();
             System.out.println("\n" + contenidoCI);
             try {
                 Files.writeString(Path.of(rutaCodigoIntermedio), contenidoCI);
                 System.out.println("Codigo intermedio generado : " + rutaCodigoIntermedio);
+                reporte.exito("Codigo intermedio", gen.getCuadruplos().size() + " cuadruplos (" + rutaCodigoIntermedio + ")");
             } catch (IOException e) {
-                System.out.println("ERROR: No se pudo escribir el archivo '" + rutaCodigoIntermedio + "'");
+                reporte.resultado("Codigo intermedio",
+                        List.of("No se pudo escribir el archivo '" + rutaCodigoIntermedio + "'"), "");
             }
+        } else {
+            System.out.println("\n=== CODIGO INTERMEDIO NO GENERADO — corrige los errores anteriores primero ===");
+        }
 
-            // ── Unidad 3: Optimización de código (progfte.opt) ──────────────────
-            // Trabaja sobre una copia de los cuádruplos; la lista original queda intacta.
-            // Argumentos: -nombrePasada desactiva una pasada, -todas desactiva todas.
-            Optimizador opt = new Optimizador();
-            // -fusion es de la Unidad 4 (código objeto); el resto va al optimizador
-            List<String> argsOpt = new ArrayList<>();
-            boolean fusion = true;
-            for (String a : args) {
-                if (a.equals("-fusion")) fusion = false;
-                else argsOpt.add(a);
-            }
+        // ── Unidad 3: Optimización de código (progfte.opt) ──────────────────────
+        // Trabaja sobre una copia de los cuádruplos; la lista original queda intacta.
+        // Argumentos: -nombrePasada desactiva una pasada, -todas desactiva todas.
+        // -fusion es de la Unidad 4 (código objeto); el resto va al optimizador.
+        List<String> argsOpt = new ArrayList<>();
+        boolean fusion = true;
+        for (String a : args) {
+            if (a.equals("-fusion")) fusion = false;
+            else argsOpt.add(a);
+        }
+        Optimizador opt = new Optimizador();
+        if (reporte.puedeEjecutar("Optimizacion")) {
             opt.configurar(argsOpt.toArray(new String[0])).forEach(System.out::println);
             opt.optimizar(gen.getCuadruplos(), sem.getTablaSimbolos());
             // Entradas para verificar: progfte.in (un valor por línea) si existe,
@@ -216,60 +236,89 @@ public class Main {
             opt.verificar(entradasPrueba);
             String contenidoOpt = opt.aTexto();
             System.out.println("\n" + opt.resumenConsola());
+            List<String> erroresOpt = new ArrayList<>();
             try {
                 Files.writeString(Path.of(rutaOptimizado), contenidoOpt);
                 System.out.println("Codigo optimizado generado : " + rutaOptimizado
                         + " (bloques, variables vivas y bitacora completa)");
             } catch (IOException e) {
-                System.out.println("ERROR: No se pudo escribir el archivo '" + rutaOptimizado + "'");
+                erroresOpt.add("No se pudo escribir el archivo '" + rutaOptimizado + "'");
             }
+            if (!opt.verificacionCorrecta()) {
+                erroresOpt.add("La verificacion encontro diferencias entre el codigo original y el optimizado"
+                        + " (ver " + rutaOptimizado + "); prueba desactivando pasadas, p. ej. -todas");
+            }
+            reporte.resultado("Optimizacion", erroresOpt,
+                    gen.getCuadruplos().size() + " -> " + opt.getOptimizado().size()
+                            + " cuadruplos, verificacion correcta (" + rutaOptimizado + ")");
+        }
 
-            // ── Unidad 4: Código objeto 8086 (progfte.asm) ──────────────────────
-            // Parte de los cuádruplos YA optimizados.
+        // ── Unidad 4: Código objeto 8086 (progfte.asm + progfte.cob) ────────────
+        // Parte de los cuádruplos YA optimizados. Si no se genera, se borran los
+        // .asm/.cob de una compilación anterior para no ensamblar uno viejo.
+        boolean asmGenerado = false;
+        if (reporte.puedeEjecutar("Codigo objeto")) {
+            List<String> erroresObj = new ArrayList<>();
             GeneradorCodigoObjeto gco = new GeneradorCodigoObjeto();
             gco.setFusion(fusion);
-            gco.generar(opt.getOptimizado(), sem.getTablaSimbolos());
-            System.out.println("\n" + gco.resumenConsola());
-            List<String> erroresAsm = gco.verificar();
-            System.out.println(erroresAsm.isEmpty()
-                    ? "  Verificacion del .asm   : correcta (etiquetas y simbolos definidos)"
-                    : "  Verificacion del .asm   : " + erroresAsm.size() + " problema(s)");
-            erroresAsm.forEach(e -> System.out.println("    " + e));
             try {
+                gco.generar(opt.getOptimizado(), sem.getTablaSimbolos());
+                System.out.println("\n" + gco.resumenConsola());
+                List<String> erroresAsm = gco.verificar();
+                System.out.println(erroresAsm.isEmpty()
+                        ? "  Verificacion del .asm   : correcta (etiquetas y simbolos definidos)"
+                        : "  Verificacion del .asm   : " + erroresAsm.size() + " problema(s)");
+                erroresAsm.forEach(e -> System.out.println("    " + e));
+                for (String e : erroresAsm) erroresObj.add("progfte.asm, " + e);
+
                 gco.escribirAsm(Path.of(rutaAsm));
+                asmGenerado = true;
                 System.out.println("Codigo objeto generado     : " + rutaAsm
                         + " (+ copia de " + GeneradorCodigoObjeto.ARCHIVO_LIBRERIA + ")");
-            } catch (IOException e) {
-                System.out.println("ERROR: No se pudo escribir '" + rutaAsm + "' o copiar la libreria: " + e.getMessage());
-            }
-            try {
                 Files.writeString(Path.of(rutaCob), gco.aTextoReporte());
                 System.out.println("Reporte de codigo objeto   : " + rutaCob + " (tabla de costos completa)");
             } catch (IOException e) {
-                System.out.println("ERROR: No se pudo escribir el archivo '" + rutaCob + "'");
+                erroresObj.add("No se pudo escribir '" + rutaAsm + "', '" + rutaCob
+                        + "' o copiar la libreria: " + e.getMessage());
+            } catch (IllegalStateException e) {
+                erroresObj.add("No se pudo traducir: " + e.getMessage());
             }
-        } else {
-            System.out.println("\n=== CODIGO INTERMEDIO NO GENERADO — corrige los errores anteriores primero ===");
+            reporte.resultado("Codigo objeto", erroresObj,
+                    gco.totalInstrucciones() + " instrucciones 8086, costo " + gco.costoTotal()
+                            + ", fusion " + (fusion ? "activa" : "desactivada") + " (" + rutaAsm + ", " + rutaCob + ")");
+        }
+        if (!asmGenerado) {
+            try {
+                Files.deleteIfExists(Path.of(rutaAsm));
+                Files.deleteIfExists(Path.of(rutaCob));
+            } catch (IOException e) {
+                System.out.println("ADVERTENCIA: No se pudo borrar el " + rutaAsm + " anterior");
+            }
         }
 
-        // ── Ejecutar el programa de verdad — SOLO si no hay errores ni ──────────
-        // sintácticos ni semánticos. Aquí es donde leerdig/leercad realmente
-        // le preguntan al usuario por teclado y guardan lo que responda.
-        if (!sint.tieneErrores() && erroresSem.isEmpty()) {
+        // ── Ejecutar el programa de verdad — SOLO si el programa es válido ─────
+        // (léxico, sintáctico y semántico sin errores). Aquí es donde
+        // leerdig/leercad realmente le preguntan al usuario por teclado.
+        if (programaValido) {
             System.out.println("\n=== EJECUCION DEL PROGRAMA ===");
             Ejecutor ejecutor = new Ejecutor(sem.getTablaSimbolos(), teclado);
             try {
                 ejecutor.ejecutar(arbol);
+                reporte.exito("Ejecucion", "El programa termino normalmente");
             } catch (ErrorEjecucion ee) {
                 // Error que solo puede detectarse en tiempo real (ej. división entre
                 // cero cuyo divisor es una variable) — se detiene la ejecución de
                 // forma controlada, sin que el programa truene con un stack trace.
                 System.out.println("\n" + ee);
                 System.out.println("Ejecución detenida.");
+                reporte.errorEjecucion("Ejecucion", ee.toString());
             }
         } else {
             System.out.println("\n=== EJECUCION NO REALIZADA — corrige los errores anteriores primero ===");
+            reporte.noEjecutada("Ejecucion");
         }
+
+        System.out.println("\n" + reporte.aTexto());
     }
 
     // GENERAR CONTENIDO DEL ARCHIVO .tok
