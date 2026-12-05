@@ -3,7 +3,8 @@ import java.util.*;
 // VerificadorAsm.java
 // Unidad 4 — Revisión estática del progfte.asm generado (sin ensamblarlo):
 //
-//   - Encabezado: #make_exe#, include de la librería, END con etiqueta de inicio
+//   - Encabezado: include de MACROS.LIB (con comillas solo si hay #make_exe#
+//     de emu8086; sin ellas para JWasm), END con etiqueta de inicio
 //   - Segmentos (SEGMENT/ENDS) y procedimientos (PROC/ENDP) balanceados
 //   - Ninguna etiqueta, variable o procedimiento definido dos veces
 //     (sin distinguir mayúsculas, como MASM)
@@ -36,7 +37,7 @@ public class VerificadorAsm {
     private final List<String> errores = new ArrayList<>();
     private final Set<String> macros = new HashSet<>();
 
-    // 'libreria' es el texto de librerias.lib (para conocer las macros); puede ser null
+    // 'libreria' es el texto de MACROS.LIB (para conocer las macros); puede ser null
     public List<String> verificar(String asm, String libreria) {
         errores.clear();
         macros.clear();
@@ -51,9 +52,21 @@ public class VerificadorAsm {
         for (String l : asm.split("\n")) lineas.add(quitarComentario(l).trim());
 
         // ── Encabezado y cierre ──
-        if (lineas.isEmpty() || !lineas.get(0).equals("#make_exe#")) error(1, "la primera linea debe ser #make_exe#");
+        // Con #make_exe# (modo emu8086) el include va entre comillas; sin él es
+        // para JWasm, que tomaría las comillas como parte del nombre del archivo.
+        boolean modoEmu = !lineas.isEmpty() && lineas.get(0).equals("#make_exe#");
+        String includeEsperado = modoEmu
+                ? "include '" + GeneradorCodigoObjeto.ARCHIVO_LIBRERIA + "'"
+                : "include " + GeneradorCodigoObjeto.ARCHIVO_LIBRERIA;
         boolean hayInclude = false;
-        for (String l : lineas) if (l.toLowerCase().startsWith("include ")) hayInclude = true;
+        for (int i = 0; i < lineas.size(); i++) {
+            if (lineas.get(i).toLowerCase().startsWith("include ")) {
+                hayInclude = true;
+                if (!lineas.get(i).equalsIgnoreCase(includeEsperado)) {
+                    error(i + 1, "el include debe ser exactamente: " + includeEsperado);
+                }
+            }
+        }
         if (!hayInclude) error(0, "falta el include de la libreria de macros");
 
         // ── Primera pasada: definiciones ──

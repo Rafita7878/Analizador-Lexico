@@ -9,21 +9,26 @@ import java.util.*;
 // Unidad 4 — Generación de código objeto (Aho, capítulo 8).
 //
 // Recibe los cuádruplos YA OPTIMIZADOS y la tabla de símbolos del semántico y
-// genera ensamblador 8086 de 16 bits para emu8086 (sintaxis MASM):
+// genera ensamblador 8086 de 16 bits en sintaxis MASM, que se ensambla con JWasm
+// dentro de DOSBox (fase 9, ver EnsambladorDos):
 //
-//   #make_exe#                    → el botón "compile" de emu8086 genera un .exe
-//   include 'librerias.lib'       → macros cls, marco, centrar, getche, muestra...
+//   include MACROS.LIB            → macros cls, marco, centrar, getche, muestra...
 //   DATOS SEGMENT  ...            → variables, temporales y cadenas
 //   PILA SEGMENT STACK ...
 //   CODIGO SEGMENT ...            → presentación, programa, salida y rutinas
 //
+// Con setEmu8086(true) (java Main -emu8086) el archivo empieza con #make_exe#
+// y el include va entre comillas (include 'MACROS.LIB'), la sintaxis documentada
+// de emu8086, para poder abrirlo ahí. JWasm no acepta ninguna de las dos cosas:
+// lee las comillas como parte del nombre del archivo.
+//
 // Solo se llama si todas las fases anteriores terminaron sin errores.
 public class GeneradorCodigoObjeto {
 
-    public static final String ARCHIVO_LIBRERIA = "librerias.lib";
+    public static final String ARCHIVO_LIBRERIA = "MACROS.LIB";   // nombre 8.3 para DOS
     public static final Path RUTA_LIBRERIA = Path.of("recursos", ARCHIVO_LIBRERIA);
 
-    // emu8086 muestra el texto con la página de códigos 437 (DOS): los acentos
+    // DOS (y emu8086) muestra el texto con la página de códigos 437: los acentos
     // y la ñ se convierten a sus bytes en esa página.
     private static final Charset CP437 = Charset.forName("IBM437");
 
@@ -57,6 +62,9 @@ public class GeneradorCodigoObjeto {
     //   t = a < b ; ifFalse t goto L   →   MOV AX,a / CMP AX,b / JL SIG / JMP L / SIG:
     // Solo cuando t es un temporal que se usa únicamente en ese ifFalse.
     private boolean fusionActiva = true;
+
+    // ── Modo emu8086 (java Main -emu8086): #make_exe# + include con comillas ──
+    private boolean emu8086 = false;
     private final Set<Integer> fusionados = new HashSet<>(); // índices de los relacionales fusionados
 
     // ── Traducción ────────────────────────────────────────────────────────────
@@ -115,6 +123,8 @@ public class GeneradorCodigoObjeto {
 
     public boolean isFusionActiva() { return fusionActiva; }
 
+    public void setEmu8086(boolean activo) { emu8086 = activo; }
+
     public List<Traduccion> getTraducciones() { return traducciones; }
 
     public int costoTotal() {
@@ -147,13 +157,19 @@ public class GeneradorCodigoObjeto {
         traducir();
 
         StringBuilder sb = new StringBuilder();
-        sb.append("#make_exe#\n\n");
+        if (emu8086) sb.append("#make_exe#\n\n");
         sb.append("; ").append("=".repeat(70)).append("\n");
         sb.append(";  Codigo objeto 8086 generado por el compilador RAFI (Unidad 4)\n");
-        sb.append(";  Ensamblar con emu8086: requiere ").append(ARCHIVO_LIBRERIA)
-          .append(" en la misma carpeta\n");
+        if (emu8086) {
+            sb.append(";  Ensamblar con emu8086: requiere ").append(ARCHIVO_LIBRERIA)
+              .append(" en la misma carpeta\n");
+        } else {
+            sb.append(";  Ensamblar y enlazar en DOSBox: jwasmr -mz progfte.asm\n");
+            sb.append(";  (requiere ").append(ARCHIVO_LIBRERIA).append(" en la misma carpeta)\n");
+        }
         sb.append("; ").append("=".repeat(70)).append("\n\n");
-        sb.append("include '").append(ARCHIVO_LIBRERIA).append("'\n\n");
+        if (emu8086) sb.append("include '").append(ARCHIVO_LIBRERIA).append("'\n\n");
+        else sb.append("include ").append(ARCHIVO_LIBRERIA).append("\n\n");
 
         generarSegmentoDatos(sb);
         sb.append("PILA SEGMENT STACK\n");
@@ -422,7 +438,7 @@ public class GeneradorCodigoObjeto {
         sb.append("END INICIO\n");
     }
 
-    // Pantalla inicial con las macros de librerias.lib
+    // Pantalla inicial con las macros de MACROS.LIB
     private void generarPresentacion(StringBuilder sb) {
         sb.append("    ; --- Presentacion (macros de ").append(ARCHIVO_LIBRERIA).append(") ---\n");
         sb.append("    cls\n");
@@ -1168,6 +1184,7 @@ public class GeneradorCodigoObjeto {
         if (fusion == fusionActiva) return costoTotal();
         GeneradorCodigoObjeto otro = new GeneradorCodigoObjeto();
         otro.setFusion(fusion);
+        otro.setEmu8086(emu8086);
         otro.generar(codigo, tablaSimbolos);
         return otro.costoTotal();
     }
@@ -1323,10 +1340,10 @@ public class GeneradorCodigoObjeto {
     }
 
     // ── Archivos ──────────────────────────────────────────────────────────────
-    // Escribe el .asm y copia librerias.lib junto a él (emu8086 busca el
-    // include en la carpeta del archivo fuente).
+    // Escribe el .asm y copia MACROS.LIB junto a él (JWasm y emu8086 buscan
+    // el include en la carpeta del archivo fuente).
     public void escribirAsm(Path rutaAsm) throws IOException {
-        // En CP437: si algún comentario trae acentos, emu8086 los muestra bien
+        // En CP437: si algún comentario trae acentos, DOS los muestra bien
         Files.writeString(rutaAsm, asm, CP437);
         Path carpeta = rutaAsm.toAbsolutePath().getParent();
         Files.copy(RUTA_LIBRERIA, carpeta.resolve(ARCHIVO_LIBRERIA), StandardCopyOption.REPLACE_EXISTING);

@@ -14,7 +14,7 @@ import java.util.*;
 //   2. Cuádruplos originales  vs  cuádruplos OPTIMIZADOS (ambos en el intérprete)
 //      → valida que la optimización no cambió la salida.
 //   3. Código objeto: genera el .asm en out/pruebas/asm/<prueba>/ (con la copia
-//      de librerias.lib) y lo revisa con VerificadorAsm.
+//      de MACROS.LIB) y lo revisa con VerificadorAsm.
 //   4. Simulador8086 (el .asm)  vs  InterpreteCuadruplos (cuádruplos optimizados)
 //      con las mismas entradas → valida que el código objeto imprime lo mismo.
 //

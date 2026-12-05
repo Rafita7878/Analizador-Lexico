@@ -214,11 +214,13 @@ public class Main {
         // ── Unidad 3: Optimización de código (progfte.opt) ──────────────────────
         // Trabaja sobre una copia de los cuádruplos; la lista original queda intacta.
         // Argumentos: -nombrePasada desactiva una pasada, -todas desactiva todas.
-        // -fusion es de la Unidad 4 (código objeto); el resto va al optimizador.
+        // -fusion y -emu8086 son de la Unidad 4 (código objeto); el resto va al optimizador.
         List<String> argsOpt = new ArrayList<>();
         boolean fusion = true;
+        boolean emu8086 = false;
         for (String a : args) {
             if (a.equals("-fusion")) fusion = false;
+            else if (a.equals("-emu8086")) emu8086 = true;
             else argsOpt.add(a);
         }
         Optimizador opt = new Optimizador();
@@ -261,6 +263,7 @@ public class Main {
             List<String> erroresObj = new ArrayList<>();
             GeneradorCodigoObjeto gco = new GeneradorCodigoObjeto();
             gco.setFusion(fusion);
+            gco.setEmu8086(emu8086);   // #make_exe# + include con comillas, para abrirlo en emu8086
             try {
                 gco.generar(opt.getOptimizado(), sem.getTablaSimbolos());
                 System.out.println("\n" + gco.resumenConsola());
