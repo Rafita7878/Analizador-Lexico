@@ -4,15 +4,23 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 
-// Pruebas.java — arnés de pruebas de la Unidad 3 (no forma parte del compilador).
+// Pruebas.java — arnés de pruebas de las Unidades 3 y 4 (no forma parte del compilador).
 //
 // Recorre cada subcarpeta de pruebas/ que tenga progfte.txt (y opcionalmente
-// progfte.in, un valor por línea) y hace dos comparaciones:
+// progfte.in, un valor por línea) y hace estas comprobaciones:
 //
 //   1. Ejecutor (AST)  vs  InterpreteCuadruplos sobre los cuádruplos ORIGINALES
 //      → valida que el intérprete imita al Ejecutor.
 //   2. Cuádruplos originales  vs  cuádruplos OPTIMIZADOS (ambos en el intérprete)
 //      → valida que la optimización no cambió la salida.
+//   3. Código objeto: genera el .asm en out/pruebas/asm/<prueba>/ (con la copia
+//      de MACROS.LIB) y lo revisa con VerificadorAsm.
+//   4. Simulador8086 (el .asm)  vs  InterpreteCuadruplos (cuádruplos optimizados)
+//      con las mismas entradas → valida que el código objeto imprime lo mismo.
+//   5. Solo con -dos: ensambla y enlaza todos los .asm con JWasm en UNA sesión de
+//      DOSBox sin ventana (out/pruebas/dos/P01.ASM, P02.ASM... por los nombres
+//      8.3 de DOS). Solo ensambla: los .EXE no se ejecutan, porque se quedarían
+//      esperando la tecla de la presentación.
 //
 // Se comparan las líneas impresas y el mensaje de error de ejecución (los
 // cuádruplos no guardan renglón/columna, así que esos datos no se comparan).
@@ -21,15 +29,21 @@ import java.util.*;
 //   -v              muestra salidas lado a lado y la bitácora de cambios
 //   -<pasada>       desactiva esa pasada (igual que en Main), ej. -copias
 //   -todas          sin optimizaciones
+//   -fusion         sin la fusión relacional + ifFalse del código objeto
+//   -dos            además ensambla cada .asm con JWasm en DOSBox (sin ventana)
 //   <nombre>        solo ejecuta esa prueba, ej. ciclo
 public class Pruebas {
 
     public static void main(String[] args) throws Exception {
         boolean verbose = false;
+        boolean fusion = true;
+        boolean dos = false;
         List<String> opcionesOpt = new ArrayList<>();
         Set<String> soloEstas = new HashSet<>();
         for (String a : args) {
             if (a.equals("-v")) verbose = true;
+            else if (a.equals("-fusion")) fusion = false;
+            else if (a.equals("-dos")) dos = true;
             else if (a.startsWith("-")) opcionesOpt.add(a);
             else soloEstas.add(a);
         }
@@ -45,10 +59,14 @@ public class Pruebas {
         }
         Collections.sort(carpetas);
 
-        int fallas = 0;
+        Set<String> conFallas = new TreeSet<>();
         for (Path dir : carpetas) {
-            if (!probar(dir, opcionesOpt.toArray(new String[0]), verbose)) fallas++;
+            if (!probar(dir, opcionesOpt.toArray(new String[0]), fusion, verbose)) {
+                conFallas.add(dir.getFileName().toString());
+            }
         }
+        if (dos) conFallas.addAll(ensamblarEnDos());
+        int fallas = conFallas.size();
         System.out.println("\n" + "=".repeat(70));
         System.out.println("  " + (carpetas.size() - fallas) + " de " + carpetas.size() + " pruebas correctas"
                 + (fallas == 0 ? "" : "  — " + fallas + " CON DIFERENCIAS"));
@@ -56,7 +74,7 @@ public class Pruebas {
         System.exit(fallas == 0 ? 0 : 1);
     }
 
-    private static boolean probar(Path dir, String[] opcionesOpt, boolean verbose) throws Exception {
+    private static boolean probar(Path dir, String[] opcionesOpt, boolean fusion, boolean verbose) throws Exception {
         String nombre = dir.getFileName().toString();
         String fuente = Files.readString(dir.resolve("progfte.txt"));
         Path rutaIn = dir.resolve("progfte.in");
@@ -130,7 +148,104 @@ public class Pruebas {
                         i < optimizado.size() ? optimizado.get(i).aTresDirecciones() : "");
             }
         }
+
+        // ── 3. Código objeto: generar y revisar el .asm ─────────────────────
+        GeneradorCodigoObjeto gco = new GeneradorCodigoObjeto();
+        gco.setFusion(fusion);
+        gco.generar(optimizado, sem.getTablaSimbolos());
+        Path carpetaAsm = Path.of("out", "pruebas", "asm", nombre);
+        Files.createDirectories(carpetaAsm);
+        gco.escribirAsm(carpetaAsm.resolve("progfte.asm"));
+        asmGenerados.put(nombre, carpetaAsm.resolve("progfte.asm"));
+        Files.writeString(carpetaAsm.resolve("progfte.cob"), gco.aTextoReporte());
+        List<String> erroresAsm = gco.verificar();
+        ok &= erroresAsm.isEmpty();
+        System.out.printf("  codigo objeto: %-9s instrucciones %d   costo %d   fusion %s%n",
+                erroresAsm.isEmpty() ? "CORRECTO" : "CON ERRORES", gco.totalInstrucciones(),
+                gco.costoTotal(), fusion ? "activa" : "desactivada");
+        for (String e : erroresAsm) System.out.println("    " + e);
+
+        // ── 4. Simulador 8086 vs intérprete (cuádruplos optimizados) ────────
+        List<InterpreteCuadruplos.FuenteEntradas> fuentes = new ArrayList<>();
+        List<InterpreteCuadruplos.FuenteEntradas> fuentesSim = new ArrayList<>();
+        if (entradas != null) {
+            fuentes.add(InterpreteCuadruplos.deLista("progfte.in", entradas));
+            fuentesSim.add(InterpreteCuadruplos.deLista("progfte.in", entradas));
+        } else {
+            fuentes.addAll(InterpreteCuadruplos.vectoresAutomaticos());
+            fuentesSim.addAll(InterpreteCuadruplos.vectoresAutomaticos());
+        }
+        for (int k = 0; k < fuentes.size(); k++) {
+            List<String> obsInt = new InterpreteCuadruplos(sem.getTablaSimbolos())
+                    .ejecutar(optimizado, fuentes.get(k)).observable();
+            Simulador8086 sim = new Simulador8086(gco.getAsm()).ejecutar(fuentesSim.get(k));
+            List<String> obsSim = sim.observable();
+            boolean igual = obsInt.equals(obsSim);
+            ok &= igual;
+            System.out.printf("  8086 simulado vs interprete [%-11s]: %-9s pasos 8086 %d%n",
+                    fuentes.get(k).nombre(), igual ? "IGUAL" : "DIFERENTE", sim.getPasos());
+            if (verbose || !igual) ladoALado("INTERPRETE (optimizado)", obsInt, "8086 SIMULADO", obsSim);
+        }
         return ok;
+    }
+
+    // ── 5. Ensamblado con JWasm en DOSBox (opción -dos) ─────────────────────
+    // Prueba → .asm generado en el paso 3
+    private static final Map<String, Path> asmGenerados = new LinkedHashMap<>();
+    private static final long LIMITE_DOSBOX_SEG = 600;
+
+    // Devuelve los nombres de las pruebas cuyo .asm no ensambló
+    private static Set<String> ensamblarEnDos() throws Exception {
+        System.out.println("\n" + "=".repeat(70));
+        System.out.println("  Ensamblado con JWasm en DOSBox (sin ventana)");
+        System.out.println("=".repeat(70));
+        Set<String> fallas = new TreeSet<>();
+        String falta = EnsambladorDos.herramientaFaltante();
+        if (falta != null) {
+            System.out.println("  FALLA: " + falta);
+            fallas.addAll(asmGenerados.keySet());
+            return fallas;
+        }
+        // Carpeta limpia: P01.ASM, P02.ASM... (DOS solo admite nombres 8.3)
+        Path carpeta = Path.of("out", "pruebas", "dos");
+        if (Files.exists(carpeta)) {
+            try (DirectoryStream<Path> ds = Files.newDirectoryStream(carpeta)) {
+                for (Path p : ds) Files.delete(p);
+            }
+        }
+        EnsambladorDos.prepararCarpeta(carpeta);
+        List<String> bat = new ArrayList<>();
+        bat.add("@ECHO OFF");
+        bat.add("REM jwasmr -mz ensambla y enlaza en un solo paso; los .EXE no se ejecutan");
+        Map<String, String> corto = new LinkedHashMap<>();   // prueba → Pnn
+        for (String nombre : asmGenerados.keySet()) {
+            String p = String.format("P%02d", corto.size() + 1);
+            corto.put(nombre, p);
+            Files.copy(asmGenerados.get(nombre), carpeta.resolve(p + ".ASM"));
+            bat.add(EnsambladorDos.comandoJwasm(p + ".ASM", p + ".TXT"));
+        }
+        EnsambladorDos.escribirBat(carpeta.resolve("TODAS.BAT"), bat);
+
+        long inicio = System.currentTimeMillis();
+        boolean termino = EnsambladorDos.lanzarDosBox(carpeta, "TODAS.BAT", true, LIMITE_DOSBOX_SEG);
+        System.out.printf("  DOSBox %s en %.1f s (%s)%n", termino ? "termino" : "NO TERMINO y se cerro",
+                (System.currentTimeMillis() - inicio) / 1000.0, carpeta.resolve("dosbox.log"));
+
+        for (Map.Entry<String, String> e : corto.entrySet()) {
+            String p = e.getValue();
+            EnsambladorDos.Resultado r = EnsambladorDos.leerResultado(
+                    carpeta.resolve(p + ".TXT"), carpeta.resolve(p + ".EXE"));
+            String estado = r.correcto() ? "OK"
+                    : !r.hayArchivoSalida ? "FALLA: sin " + p + ".TXT"
+                    : !r.errores.isEmpty() ? "FALLA: " + r.errores.size() + " error(es)"
+                    : "FALLA: no se genero " + p + ".EXE";
+            System.out.printf("  %-24s %s.ASM  %s%s%n", e.getKey(), p, estado,
+                    r.advertencias.isEmpty() ? "" : "  (" + r.advertencias.size() + " advertencia(s))");
+            r.errores.forEach(x -> System.out.println("      " + x));
+            r.advertencias.forEach(x -> System.out.println("      " + x));
+            if (!r.correcto()) fallas.add(e.getKey());
+        }
+        return fallas;
     }
 
     // Ejecuta el Ejecutor con el teclado sustituido por progfte.in y captura lo que imprime

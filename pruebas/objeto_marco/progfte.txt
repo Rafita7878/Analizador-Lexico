@@ -1,0 +1,21 @@
+rafi ObjetoMarco
+
+/* Unidad 4: toda la salida y el eco del teclado quedan dentro del marco.
+   Lineas mas largas que el interior (74 columnas) se parten dentro del marco
+   y mas de 21 lineas desplazan solo el interior. */
+decl
+  entero i, n;
+  cadena texto;
+
+inicio
+  impcad("Esta linea es mas larga que el ancho interno del marco, asi que tiene que partirse en dos filas sin pisar el borde derecho.");
+  leercad(texto);
+  impcad(texto);
+  leerdig(n);
+  i := 0;
+  mientras (i < n) hacer
+    impdig(i * -1111);
+    i := i + 1;
+  fin
+  impcad(texto);
+fin

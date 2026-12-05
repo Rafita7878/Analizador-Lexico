@@ -19,3 +19,11 @@ out/
 *.sem
 *.ci
 *.opt
+
+# Salidas de la Unidad 4 (codigo objeto) y copia de la libreria de macros
+*.asm
+*.cob
+/MACROS.LIB
+
+# Carpeta de trabajo de DOSBox (fase 9: PROGFTE.ASM, JWASMR.EXE, PROGFTE.EXE...)
+salida/

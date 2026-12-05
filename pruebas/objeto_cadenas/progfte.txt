@@ -1,0 +1,35 @@
+rafi ObjetoCadenas
+
+/* Unidad 4: cadenas, booleanos y negativos en el codigo objeto 8086 */
+decl
+  entero n, k;
+  cadena nombre, copia, otra;
+  booleano igual, menor, mezcla;
+
+inicio
+  leercad(nombre);
+  leerdig(n);
+  leercad(otra);
+  copia := nombre;
+  impcad("Hola, ¿qué tal?");
+  impcad(copia);
+  igual := copia = nombre;
+  menor := otra < "abc";
+  mezcla := (igual y menor) o no (n > 0);
+  si (mezcla) entonces
+    impcad("mezcla verdadera");
+  sino
+    impcad("mezcla falsa");
+  fin
+  si (nombre <> "pepe") entonces
+    impcad("no es pepe");
+  fin
+  si (nombre >= "m") entonces
+    impcad(nombre);
+  fin
+  copia := otra;
+  impcad(copia);
+  k := 0 - n * 3;
+  impdig(k);
+  impdig(-k / 2);
+fin
