@@ -13,9 +13,10 @@
  * 8. Analisis sintactico (progfte.ast) y semantico (progfte.sem)
  * 9. Genera el codigo intermedio: codigo de tres direcciones y cuadruplos (progfte.ci)
  * 10. Optimiza el codigo intermedio (progfte.opt)
- * 11. Genera el codigo objeto 8086 para emu8086 (progfte.asm) y su tabla de costos (progfte.cob)
+ * 11. Genera el codigo objeto 8086 (progfte.asm) y su tabla de costos (progfte.cob)
  * 12. Ejecuta el programa
- * 13. Reporte por fase: exito, errores (renglon/token) o "no ejecutada por errores previos"
+ * 13. Ensambla y enlaza progfte.asm con JWasm en DOSBox (salida/dos/PROGFTE.EXE) y lo ejecuta
+ * 14. Reporte por fase: exito, errores (renglon/token) o "no ejecutada por errores previos"
  */
 import java.util.List;
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ import java.util.Map;
 import java.util.Scanner;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.io.IOException;
 
 public class Main {
@@ -214,13 +216,16 @@ public class Main {
         // ── Unidad 3: Optimización de código (progfte.opt) ──────────────────────
         // Trabaja sobre una copia de los cuádruplos; la lista original queda intacta.
         // Argumentos: -nombrePasada desactiva una pasada, -todas desactiva todas.
-        // -fusion y -emu8086 son de la Unidad 4 (código objeto); el resto va al optimizador.
+        // -fusion y -emu8086 son de la Unidad 4 (código objeto) y -sinDos de la
+        // fase de ensamblado (no abre DOSBox); el resto va al optimizador.
         List<String> argsOpt = new ArrayList<>();
         boolean fusion = true;
         boolean emu8086 = false;
+        boolean sinDos = false;
         for (String a : args) {
             if (a.equals("-fusion")) fusion = false;
             else if (a.equals("-emu8086")) emu8086 = true;
+            else if (a.equals("-sinDos")) sinDos = true;
             else argsOpt.add(a);
         }
         Optimizador opt = new Optimizador();
@@ -321,7 +326,80 @@ public class Main {
             reporte.noEjecutada("Ejecucion");
         }
 
+        // ── Fase 9: ensamblado y enlazado en DOSBox (salida/dos/PROGFTE.EXE) ───
+        // Un error de ejecución del Ejecutor no la detiene: el .asm es correcto.
+        if (reporte.puedeEjecutar(FASE_ENSAMBLADO)) {
+            if (!asmGenerado) {
+                reporte.noEjecutada(FASE_ENSAMBLADO, "No ejecutada: no se genero " + rutaAsm);
+            } else if (emu8086) {
+                // #make_exe# e include con comillas: JWasm no acepta ese .asm
+                reporte.noEjecutada(FASE_ENSAMBLADO,
+                        "No ejecutada: el .asm se genero para emu8086 (-emu8086); JWasm no lo acepta");
+            } else if (sinDos) {
+                reporte.noEjecutada(FASE_ENSAMBLADO, "No ejecutada: omitida con -sinDos (no se abrio DOSBox)");
+            } else {
+                ensamblarEnDos(Path.of(rutaAsm), reporte);
+            }
+        }
+
         System.out.println("\n" + reporte.aTexto());
+    }
+
+    private static final String FASE_ENSAMBLADO = "Ensamblado y enlazado";
+    private static final Path CARPETA_DOS = Path.of("salida", "dos");
+
+    // Fase 9. Prepara salida/dos/ (PROGFTE.ASM, MACROS.LIB, JWASMR.EXE y
+    // COMPILA.BAT), abre DOSBox CON ventana y espera a que se cierre. Dentro de
+    // DOSBox, "jwasmr -mz" ensambla Y enlaza en un solo paso (no hay LINK; ver
+    // EnsambladorDos) y, si se generó PROGFTE.EXE, el .BAT lo ejecuta.
+    // Si falta DOSBox o JWASMR.EXE la fase queda como no ejecutada, sin tronar.
+    private static void ensamblarEnDos(Path asm, ReporteFases reporte) {
+        String falta = EnsambladorDos.herramientaFaltante();
+        if (falta != null) {
+            System.out.println("\n=== ENSAMBLADO NO REALIZADO — " + falta + " ===");
+            reporte.noEjecutada(FASE_ENSAMBLADO, "No ejecutada: " + falta);
+            return;
+        }
+        Path ensam = CARPETA_DOS.resolve("ENSAM.TXT");
+        Path exe = CARPETA_DOS.resolve("PROGFTE.EXE");
+        List<String> errores = new ArrayList<>();
+        try {
+            EnsambladorDos.prepararCarpeta(CARPETA_DOS);
+            Files.copy(asm, CARPETA_DOS.resolve("PROGFTE.ASM"), StandardCopyOption.REPLACE_EXISTING);
+            // Que no quede un resultado de una compilación anterior
+            Files.deleteIfExists(ensam);
+            Files.deleteIfExists(exe);
+            Files.deleteIfExists(CARPETA_DOS.resolve("PROGFTE.ERR"));
+            EnsambladorDos.escribirBat(CARPETA_DOS.resolve("COMPILA.BAT"), List.of(
+                    "@ECHO OFF",
+                    "REM jwasmr -mz ensambla y enlaza en un solo paso (ejecutable DOS MZ)",
+                    EnsambladorDos.comandoJwasm("progfte.asm", "ENSAM.TXT"),
+                    "IF EXIST PROGFTE.EXE PROGFTE"));
+
+            System.out.println("\n=== ENSAMBLADO Y ENLAZADO (DOSBox + JWasm) ===");
+            System.out.println("Se abrira DOSBox para ensamblar y ejecutar PROGFTE.EXE...");
+            System.out.println("Si el programa usa leerdig/leercad, los datos se piden otra vez dentro de DOSBox.");
+            System.out.println("Al terminar, la ventana de DOSBox se cierra sola.");
+            EnsambladorDos.lanzarDosBox(CARPETA_DOS, "COMPILA.BAT", false, 0);
+
+            EnsambladorDos.Resultado r = EnsambladorDos.leerResultado(ensam, exe);
+            r.salida.forEach(l -> System.out.println("  " + l));
+            if (!r.hayArchivoSalida) {
+                errores.add("DOSBox termino sin crear " + ensam + " (ver " + CARPETA_DOS.resolve("dosbox.log") + ")");
+            } else {
+                errores.addAll(r.errores);
+                if (r.errores.isEmpty() && !r.exeGenerado) {
+                    errores.add("JWasm no reporto errores, pero no se genero " + exe + " (ver " + ensam + ")");
+                }
+            }
+        } catch (IOException e) {
+            errores.add("No se pudo preparar " + CARPETA_DOS + " o lanzar DOSBox: " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            errores.add("Se interrumpio la espera de DOSBox");
+        }
+        reporte.resultado(FASE_ENSAMBLADO, errores,
+                "PROGFTE.EXE generado con JWasm (" + exe.toAbsolutePath() + ")");
     }
 
     // GENERAR CONTENIDO DEL ARCHIVO .tok

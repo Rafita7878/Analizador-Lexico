@@ -50,7 +50,12 @@ public class ReporteFases {
     }
 
     public void noEjecutada(String fase) {
-        fases.add(new Fase(fase, Estado.NO_EJECUTADA, "No ejecutada por errores previos", List.of(), true));
+        noEjecutada(fase, "No ejecutada por errores previos");
+    }
+
+    // No ejecutada por otro motivo (p. ej. falta DOSBox o se pidió -sinDos)
+    public void noEjecutada(String fase, String motivo) {
+        fases.add(new Fase(fase, Estado.NO_EJECUTADA, motivo, List.of(), true));
     }
 
     // ¿Alguna fase de compilación registrada hasta ahora falló?
@@ -78,7 +83,7 @@ public class ReporteFases {
                 case ERRORES: marca = "[ERROR]"; break;
                 default:      marca = "[ -- ]"; break;
             }
-            sb.append(String.format(" %-7s %-20s %s%n", marca, f.nombre, f.mensaje));
+            sb.append(String.format(" %-7s %-22s %s%n", marca, f.nombre, f.mensaje));
             for (String d : f.detalles) sb.append("           - ").append(d).append("\n");
         }
         sb.append(sep);
