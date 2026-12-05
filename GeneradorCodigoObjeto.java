@@ -46,6 +46,18 @@ public class GeneradorCodigoObjeto {
     // Cada cadena ocupa un búfer fijo: hasta LARGO_CADENA caracteres + '$'
     public static final int LARGO_CADENA = 80;
 
+    // Marco que se queda en pantalla durante toda la ejecución (pantalla de
+    // 80x25). No toca la última fila ni la última columna: la macro marco
+    // escribe con INT 10h/0Eh y en la esquina inferior derecha desplazaría
+    // toda la pantalla. Toda la salida y el eco del teclado van en el área
+    // interna FILA_SUP..FILA_INF x COL_IZQ..COL_DER (un espacio de margen).
+    public static final int MARCO_COL = 1, MARCO_FILA = 1, MARCO_ANCHO = 78, MARCO_ALTO = 23;
+    public static final int FILA_SUP = MARCO_FILA + 1;                     // 2
+    public static final int FILA_INF = MARCO_FILA + MARCO_ALTO - 2;        // 22
+    public static final int COL_IZQ = MARCO_COL + 2;                       // 3
+    public static final int COL_DER = MARCO_COL + MARCO_ANCHO - 3;         // 76
+    private static final String TITULO_EJECUCION = " Ejecución de PROGFTE ";
+
     private List<Cuadruplo> codigo = new ArrayList<>();
     private Map<String, String[]> tablaSimbolos = new LinkedHashMap<>();
     private String asm = "";
@@ -315,8 +327,8 @@ public class GeneradorCodigoObjeto {
         for (int i = 0; i < PRESENTACION.length; i++) {
             sb.append(declaracion("PRES_" + (i + 1), cadenaDB(PRESENTACION[i]), null));
         }
+        sb.append(declaracion("MSG_TITULO", cadenaDB(TITULO_EJECUCION), null));
         sb.append(declaracion("MSG_SALIR", cadenaDB("Presiona una tecla para salir..."), null));
-        sb.append(declaracion("SALTO", "DB 13, 10, '$'", null));
 
         sb.append("\n    ; --- Variables del programa (tabla de simbolos) ---\n");
         if (tablaSimbolos.isEmpty()) sb.append("    ; (ninguna)\n");
@@ -340,8 +352,8 @@ public class GeneradorCodigoObjeto {
             for (Map.Entry<String, String> e : literales.entrySet()) {
                 String texto = e.getKey().substring(1, e.getKey().length() - 1);
                 if (texto.indexOf('$') >= 0) {
-                    advertencias.add("La cadena " + e.getKey() + " contiene '$': al imprimirse con INT 21h/09h"
-                            + " se corta en ese caracter");
+                    advertencias.add("La cadena " + e.getKey() + " contiene '$': al imprimirse"
+                            + " (PONER_CAD) se corta en ese caracter");
                 }
                 if (texto.length() > LARGO_CADENA) {
                     advertencias.add("La cadena " + e.getKey() + " tiene mas de " + LARGO_CADENA
@@ -363,15 +375,19 @@ public class GeneradorCodigoObjeto {
 
         Set<String> usadas = rutinasUsadas();
         if (!usadas.isEmpty()) sb.append("\n    ; --- Datos de las rutinas de apoyo ---\n");
+        if (usadas.contains("NUEVA_LINEA")) {
+            sb.append(declaracion("FILA_ACT", "DB " + FILA_SUP, "fila del cursor dentro del marco"));
+            sb.append(declaracion("COL_ACT", "DB " + COL_IZQ, "columna del cursor dentro del marco"));
+        }
         if (usadas.contains("ERROR_DIV0")) {
             sb.append(declaracion("MSG_DIV0", cadenaDB("Error en tiempo de ejecución: "
                     + InterpreteCuadruplos.MENSAJE_DIV_CERO), null));
             sb.append(declaracion("MSG_DETENIDA", cadenaDB("Ejecución detenida."), null));
         }
         if (usadas.contains("LEER_DIG") || usadas.contains("LEER_CAD")) {
-            // Búfer de INT 21h/0Ah: [máximo][leídos][caracteres...]
-            sb.append(declaracion("BUF_LECTURA", "DB " + (LARGO_CADENA + 1) + ", 0, "
-                    + (LARGO_CADENA + 1) + " DUP(0)", "bufer de INT 21h/0Ah"));
+            // Búfer de LEER_LINEA: [máximo][leídos][caracteres...]
+            sb.append(declaracion("BUF_LECTURA", "DB " + LARGO_CADENA + ", 0, "
+                    + (LARGO_CADENA + 1) + " DUP(0)", "bufer de LEER_LINEA"));
         }
         if (usadas.contains("LEER_DIG")) {
             sb.append(declaracion("MSG_INVALIDO",
@@ -447,7 +463,11 @@ public class GeneradorCodigoObjeto {
             sb.append("    centrar ").append(FILAS_PRESENTACION[i]).append(", PRES_").append(i + 1).append("\n");
         }
         sb.append("    getche\n");
-        sb.append("    cls\n\n");
+        sb.append("    cls\n");
+        sb.append("    ; --- Marco de la ejecucion: se queda en pantalla hasta salir ---\n");
+        sb.append("    marco ").append(MARCO_COL).append(", ").append(MARCO_FILA).append(", ")
+                .append(MARCO_ANCHO).append(", ").append(MARCO_ALTO).append("\n");
+        sb.append("    centrar ").append(MARCO_FILA).append(", MSG_TITULO\n\n");
     }
 
     // Código traducido: cada cuádruplo como comentario, seguido de sus instrucciones
@@ -830,16 +850,16 @@ public class GeneradorCodigoObjeto {
         ultimoParam = null;
     }
 
-    // Antes de terminar: "Presiona una tecla para salir..." centrado en la fila
-    // donde quedó el cursor, para que la salida no desaparezca al cerrar el .exe
+    // Antes de terminar: "Presiona una tecla para salir..." centrado en la
+    // última fila interna del marco, para que la salida no desaparezca al cerrar
+    // el .exe. Toda salida termina con NUEVA_LINEA, así que esa fila está libre
+    // (o es la fila vacía donde quedó el cursor). Al final el cursor baja a la
+    // última fila de la pantalla para que DOS no escriba sobre el marco.
     private void generarDespedida(StringBuilder sb) {
         sb.append("    ; --- Fin: esperar una tecla antes de salir ---\n");
-        sb.append("    muestra SALTO\n");
-        sb.append("    MOV AH, 03h          ; leer posicion del cursor: DH = fila\n");
-        sb.append("    MOV BH, 00h\n");
-        sb.append("    INT 10h\n");
-        sb.append("    centrar DH, MSG_SALIR\n");
+        sb.append("    centrar ").append(FILA_INF).append(", MSG_SALIR\n");
         sb.append("    getche\n");
+        sb.append("    gotoxy 0, 24\n");
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -853,7 +873,17 @@ public class GeneradorCodigoObjeto {
     // pocas instrucciones; los que cruzan la rutina usan salto inverso + JMP.
 
     private static final List<String> ORDEN_RUTINAS = List.of(
-            "IMP_DIG", "IMP_CAD", "LEER_DIG", "LEER_CAD", "COPIAR_CAD", "COMPARAR_CAD", "ERROR_DIV0");
+            "IMP_DIG", "IMP_CAD", "LEER_DIG", "LEER_CAD", "COPIAR_CAD", "COMPARAR_CAD", "ERROR_DIV0",
+            "LEER_LINEA", "PONER_CAD", "PONER_CAR", "NUEVA_LINEA");
+
+    // Rutinas de pantalla que necesita cada rutina del programa: toda la
+    // salida y el eco del teclado pasan por PONER_CAR / NUEVA_LINEA (dentro del marco)
+    private static final Map<String, List<String>> DEPENDENCIAS = Map.of(
+            "IMP_DIG", List.of("PONER_CAR", "NUEVA_LINEA"),
+            "IMP_CAD", List.of("PONER_CAD", "PONER_CAR", "NUEVA_LINEA"),
+            "LEER_DIG", List.of("LEER_LINEA", "PONER_CAD", "PONER_CAR", "NUEVA_LINEA"),
+            "LEER_CAD", List.of("LEER_LINEA", "PONER_CAD", "PONER_CAR", "NUEVA_LINEA"),
+            "ERROR_DIV0", List.of("PONER_CAD", "PONER_CAR", "NUEVA_LINEA"));
 
     // Rutinas a las que llama (CALL) o salta (JMP ERROR_DIV0) el programa traducido
     public Set<String> rutinasUsadas() {
@@ -867,6 +897,7 @@ public class GeneradorCodigoObjeto {
                 }
             }
         }
+        for (String r : new ArrayList<>(usadas)) usadas.addAll(DEPENDENCIAS.getOrDefault(r, List.of()));
         Set<String> ordenadas = new LinkedHashSet<>();
         for (String r : ORDEN_RUTINAS) if (usadas.contains(r)) ordenadas.add(r);
         return ordenadas;
@@ -905,6 +936,10 @@ public class GeneradorCodigoObjeto {
             case "COPIAR_CAD":   return "Copia la cadena SI al bufer DI (hasta " + LARGO_CADENA + " caracteres)";
             case "COMPARAR_CAD": return "Compara las cadenas SI y DI: AX = -1, 0 o 1";
             case "ERROR_DIV0":   return "Mensaje de division entre cero y fin del programa";
+            case "LEER_LINEA":   return "Lee una linea con eco dentro del marco (Enter, retroceso)";
+            case "PONER_CAD":    return "Escribe la cadena de DX ('$') dentro del marco";
+            case "PONER_CAR":    return "Escribe AL dentro del marco (parte la linea si no cabe)";
+            case "NUEVA_LINEA":  return "Baja una fila dentro del marco (desplaza el interior al fondo)";
             default:             return "";
         }
     }
@@ -921,9 +956,8 @@ public class GeneradorCodigoObjeto {
                     "    CMP AX, 0",
                     "    JGE IMPD_POSITIVO",
                     "    PUSH AX",
-                    "    MOV DL, '-'",
-                    "    MOV AH, 02h",
-                    "    INT 21h",
+                    "    MOV AL, '-'",
+                    "    CALL PONER_CAR",
                     "    POP AX",
                     "    NEG AX                   ; -32768 queda 8000h: DIV sin signo lo trata como 32768",
                     "IMPD_POSITIVO:",
@@ -938,13 +972,11 @@ public class GeneradorCodigoObjeto {
                     "    JNE IMPD_DIVIDE",
                     "IMPD_ESCRIBE:",
                     "    POP DX",
-                    "    ADD DL, '0'",
-                    "    MOV AH, 02h",
-                    "    INT 21h",
+                    "    MOV AL, DL",
+                    "    ADD AL, '0'",
+                    "    CALL PONER_CAR",
                     "    LOOP IMPD_ESCRIBE",
-                    "    LEA DX, SALTO",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
+                    "    CALL NUEVA_LINEA",
                     "    POP DX",
                     "    POP CX",
                     "    POP BX",
@@ -954,15 +986,8 @@ public class GeneradorCodigoObjeto {
             case "IMP_CAD": return String.join("\n",
                     "; Imprime la cadena (terminada en '$') que apunta DX y salta de linea",
                     "IMP_CAD PROC",
-                    "    PUSH AX",
-                    "    PUSH DX",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
-                    "    LEA DX, SALTO",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
-                    "    POP DX",
-                    "    POP AX",
+                    "    CALL PONER_CAD",
+                    "    CALL NUEVA_LINEA",
                     "    RET",
                     "IMP_CAD ENDP");
             case "LEER_DIG": return String.join("\n",
@@ -978,14 +1003,9 @@ public class GeneradorCodigoObjeto {
                     "    MOV LDIG_MSG, DX",
                     "LDIG_PEDIR:",
                     "    MOV DX, LDIG_MSG",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
-                    "    LEA DX, BUF_LECTURA",
-                    "    MOV AH, 0Ah              ; lectura con eco, termina con Enter",
-                    "    INT 21h",
-                    "    LEA DX, SALTO",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
+                    "    CALL PONER_CAD",
+                    "    CALL LEER_LINEA          ; con eco dentro del marco, termina con Enter",
+                    "    CALL NUEVA_LINEA",
                     "    LEA SI, BUF_LECTURA",
                     "    XOR CH, CH",
                     "    MOV CL, [SI+1]           ; CX = caracteres leidos",
@@ -1056,11 +1076,8 @@ public class GeneradorCodigoObjeto {
                     "    RET",
                     "LDIG_INVALIDO:",
                     "    LEA DX, MSG_INVALIDO",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
-                    "    LEA DX, SALTO",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
+                    "    CALL PONER_CAD",
+                    "    CALL NUEVA_LINEA",
                     "    JMP LDIG_PEDIR",
                     "LEER_DIG ENDP");
             case "LEER_CAD": return String.join("\n",
@@ -1072,14 +1089,9 @@ public class GeneradorCodigoObjeto {
                     "    PUSH DX",
                     "    PUSH SI",
                     "    PUSH DI",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
-                    "    LEA DX, BUF_LECTURA",
-                    "    MOV AH, 0Ah              ; lectura con eco, termina con Enter",
-                    "    INT 21h",
-                    "    LEA DX, SALTO",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
+                    "    CALL PONER_CAD",
+                    "    CALL LEER_LINEA          ; con eco dentro del marco, termina con Enter",
+                    "    CALL NUEVA_LINEA",
                     "    LEA SI, BUF_LECTURA",
                     "    XOR CH, CH",
                     "    MOV CL, [SI+1]           ; CX = caracteres leidos",
@@ -1159,18 +1171,150 @@ public class GeneradorCodigoObjeto {
                     "; Division entre cero: mismo mensaje que el Ejecutor y fin del programa",
                     "ERROR_DIV0:",
                     "    LEA DX, MSG_DIV0",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
-                    "    LEA DX, SALTO",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
+                    "    CALL PONER_CAD",
+                    "    CALL NUEVA_LINEA",
                     "    LEA DX, MSG_DETENIDA",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
-                    "    LEA DX, SALTO",
-                    "    MOV AH, 09h",
-                    "    INT 21h",
+                    "    CALL PONER_CAD",
+                    "    CALL NUEVA_LINEA",
                     "    JMP DESPEDIDA");
+            case "LEER_LINEA": return String.join("\n",
+                    "; Lee una linea del teclado en BUF_LECTURA ([maximo][leidos][caracteres])",
+                    "; con eco dentro del marco: Enter termina, retroceso borra el ultimo",
+                    "; caracter (aunque haya quedado al final de la fila anterior) y nunca",
+                    "; el mensaje. Las demas teclas de control y las extendidas se ignoran.",
+                    "LEER_LINEA PROC",
+                    "    PUSH AX",
+                    "    PUSH CX",
+                    "    PUSH SI",
+                    "    LEA SI, BUF_LECTURA",
+                    "    ADD SI, 2                ; SI = donde va el siguiente caracter",
+                    "    XOR CX, CX               ; CX = caracteres leidos",
+                    "LLIN_TECLA:",
+                    "    MOV AH, 08h              ; lee una tecla sin eco",
+                    "    INT 21h",
+                    "    CMP AL, 0",
+                    "    JNE LLIN_NORMAL",
+                    "    MOV AH, 08h              ; tecla extendida: descarta su codigo",
+                    "    INT 21h",
+                    "    JMP LLIN_TECLA",
+                    "LLIN_NORMAL:",
+                    "    CMP AL, 13",
+                    "    JNE LLIN_NO_ENTER",
+                    "    JMP LLIN_ENTER",
+                    "LLIN_NO_ENTER:",
+                    "    CMP AL, 8",
+                    "    JNE LLIN_NO_RETROCESO",
+                    "    JMP LLIN_RETROCESO",
+                    "LLIN_NO_RETROCESO:",
+                    "    CMP AL, ' '",
+                    "    JB LLIN_TECLA            ; otra tecla de control",
+                    "    CMP CX, " + LARGO_CADENA,
+                    "    JAE LLIN_TECLA           ; bufer lleno",
+                    "    MOV [SI], AL",
+                    "    INC SI",
+                    "    INC CX",
+                    "    CALL PONER_CAR           ; eco dentro del marco",
+                    "    JMP LLIN_TECLA",
+                    "LLIN_RETROCESO:",
+                    "    CMP CX, 0",
+                    "    JNE LLIN_BORRA",
+                    "    JMP LLIN_TECLA           ; no hay nada que borrar",
+                    "LLIN_BORRA:",
+                    "    DEC SI",
+                    "    DEC CX",
+                    "    CMP COL_ACT, " + COL_IZQ,
+                    "    JA LLIN_MISMA_FILA",
+                    "    DEC FILA_ACT             ; el caracter quedo al final de la fila anterior",
+                    "    MOV COL_ACT, " + (COL_DER + 1),
+                    "LLIN_MISMA_FILA:",
+                    "    DEC COL_ACT",
+                    "    MOV AL, ' '",
+                    "    CALL PONER_CAR           ; borra el caracter en pantalla",
+                    "    DEC COL_ACT",
+                    "    JMP LLIN_TECLA",
+                    "LLIN_ENTER:",
+                    "    LEA SI, BUF_LECTURA",
+                    "    MOV [SI+1], CL           ; leidos (a lo sumo " + LARGO_CADENA + ")",
+                    "    POP SI",
+                    "    POP CX",
+                    "    POP AX",
+                    "    RET",
+                    "LEER_LINEA ENDP");
+            case "PONER_CAD": return String.join("\n",
+                    "; Escribe dentro del marco la cadena (terminada en '$') que apunta DX",
+                    "PONER_CAD PROC",
+                    "    PUSH AX",
+                    "    PUSH SI",
+                    "    MOV SI, DX",
+                    "PONS_SIGUIENTE:",
+                    "    MOV AL, [SI]",
+                    "    CMP AL, '$'",
+                    "    JE PONS_FIN",
+                    "    CALL PONER_CAR",
+                    "    INC SI",
+                    "    JMP PONS_SIGUIENTE",
+                    "PONS_FIN:",
+                    "    POP SI",
+                    "    POP AX",
+                    "    RET",
+                    "PONER_CAD ENDP");
+            case "PONER_CAR": return String.join("\n",
+                    "; Escribe el caracter de AL en (FILA_ACT, COL_ACT) y avanza la columna.",
+                    "; Si la fila ya esta llena, la linea se parte dentro del marco.",
+                    "PONER_CAR PROC",
+                    "    PUSH AX",
+                    "    PUSH BX",
+                    "    PUSH DX",
+                    "    CMP COL_ACT, " + COL_DER,
+                    "    JBE PONC_CABE",
+                    "    CALL NUEVA_LINEA         ; no cabe: sigue en la siguiente fila",
+                    "PONC_CABE:",
+                    "    MOV DL, AL               ; DL = caracter",
+                    "    MOV AH, 02h              ; INT 10h/02h: mover el cursor",
+                    "    MOV BH, 0",
+                    "    PUSH DX",
+                    "    MOV DH, FILA_ACT",
+                    "    MOV DL, COL_ACT",
+                    "    INT 10h",
+                    "    POP DX",
+                    "    MOV AH, 02h              ; INT 21h/02h: escribir DL",
+                    "    INT 21h",
+                    "    INC COL_ACT",
+                    "    POP DX",
+                    "    POP BX",
+                    "    POP AX",
+                    "    RET",
+                    "PONER_CAR ENDP");
+            case "NUEVA_LINEA": return String.join("\n",
+                    "; Pasa a la siguiente fila dentro del marco. En la ultima fila interna",
+                    "; desplaza una fila hacia arriba solo el interior (INT 10h/06h), sin",
+                    "; tocar el borde.",
+                    "NUEVA_LINEA PROC",
+                    "    PUSH AX",
+                    "    PUSH BX",
+                    "    PUSH CX",
+                    "    PUSH DX",
+                    "    MOV COL_ACT, " + COL_IZQ,
+                    "    CMP FILA_ACT, " + FILA_INF,
+                    "    JAE NUEL_DESPLAZA",
+                    "    INC FILA_ACT",
+                    "    JMP NUEL_FIN",
+                    "NUEL_DESPLAZA:",
+                    "    MOV AH, 06h              ; desplazar ventana hacia arriba",
+                    "    MOV AL, 1                ; una fila",
+                    "    MOV BH, 07h              ; atributo de la fila nueva (gris sobre negro)",
+                    "    MOV CH, " + FILA_SUP + "                ; esquina superior izquierda del interior",
+                    "    MOV CL, " + COL_IZQ,
+                    "    MOV DH, " + FILA_INF + "               ; esquina inferior derecha del interior",
+                    "    MOV DL, " + COL_DER,
+                    "    INT 10h",
+                    "NUEL_FIN:",
+                    "    POP DX",
+                    "    POP CX",
+                    "    POP BX",
+                    "    POP AX",
+                    "    RET",
+                    "NUEVA_LINEA ENDP");
             default: throw new IllegalArgumentException("Rutina desconocida: " + nombre);
         }
     }

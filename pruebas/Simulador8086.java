@@ -9,12 +9,25 @@ import java.util.*;
 // subconjunto del 8086 que genera el compilador:
 //
 //   MOV ADD SUB IMUL MUL IDIV DIV CWD NEG INC DEC CMP AND OR XOR LEA PUSH POP
-//   JMP Jcc LOOP CALL RET CLD REP MOVSB, INT 21h (02h, 09h, 0Ah, 4Ch), INT 10h
+//   JMP Jcc LOOP CALL RET CLD REP MOVSB, INT 21h (02h, 08h, 4Ch),
+//   INT 10h (02h, 06h)
 //
 // Registros y memoria de 16 bits con banderas ZF, SF, CF y OF. Las macros de la
-// presentación (cls, marco, centrar, getche) no hacen nada; muestra imprime.
-// La simulación termina al llegar a DESPEDIDA (lo de después es la pantalla
-// de salida) o con INT 21h/4Ch.
+// presentación (cls, marco, centrar, getche, gotoxy) no hacen nada; muestra
+// imprime. La simulación termina al llegar a DESPEDIDA (lo de después es la
+// pantalla de salida) o con INT 21h/4Ch.
+//
+// Pantalla: una cuadrícula de 80x25 con cursor. INT 10h/02h mueve el cursor,
+// INT 10h/06h desplaza una ventana e INT 21h/02h escribe en la celda del cursor
+// y lo avanza. Es un error escribir fuera del área interna del marco
+// (GeneradorCodigoObjeto.FILA_SUP..FILA_INF x COL_IZQ..COL_DER) o desplazar
+// una ventana que no sea exactamente esa área: así las pruebas comprueban que
+// la salida nunca pisa el borde.
+//
+// Líneas lógicas (lo que se compara con el intérprete): cada CALL NUEVA_LINEA
+// cierra una línea, salvo cuando la hace PONER_CAR porque la línea no cabe en
+// el marco (ese corte solo es visual). INT 21h/08h entrega la entrada carácter
+// por carácter: el valor de la fuente de entradas seguido de Enter (13).
 //
 // La salida se normaliza igual que la del intérprete: se quitan las líneas de
 // lectura (mensaje + eco) y el aviso de entero inválido, y el mensaje de
@@ -47,6 +60,11 @@ public class Simulador8086 {
     private final List<String> salida = new ArrayList<>();
     private final ByteArrayOutputStream lineaActual = new ByteArrayOutputStream();
     private boolean lineaDeLectura = false;
+    private final Deque<Integer> teclas = new ArrayDeque<>();        // pendientes de INT 21h/08h
+
+    // Pantalla de texto 80x25
+    private final byte[][] pantalla = new byte[25][80];
+    private int filaCursor = 0, colCursor = 0;
     private String error = null;
     private boolean limite = false;
     private long pasos = 0;
@@ -149,7 +167,7 @@ public class Simulador8086 {
         String[] o = ins.ops;
         switch (ins.mnem) {
             // Macros de la librería
-            case "CLS": case "MARCO": case "CENTRAR": case "GETCHE":
+            case "CLS": case "MARCO": case "CENTRAR": case "GETCHE": case "GOTOXY":
                 return pc + 1;
             case "MUESTRA":
                 imprimirCadena(direccionDe(o[0]));
@@ -240,6 +258,8 @@ public class Simulador8086 {
                 return cx != 0 ? destino(o[0]) : pc + 1;
             }
             case "CALL":
+                // Salto de línea lógico: NUEVA_LINEA llamada por cualquiera salvo PONER_CAR
+                if (o[0].equalsIgnoreCase("NUEVA_LINEA") && !"PONER_CAR".equals(llamadas.peek())) terminarLinea();
                 pila.push(pc + 1);
                 llamadas.push(o[0].toUpperCase());
                 return destino(o[0]);
@@ -295,31 +315,66 @@ public class Simulador8086 {
     }
 
     private Integer interrupcion(int n, int pc) {
-        if (n == 0x10) return pc + 1;                        // video: sin efecto en la simulación
+        int ax = reg.get("AX"), bx = reg.get("BX"), cx = reg.get("CX"), dx = reg.get("DX");
+        int ah = (ax >> 8) & 0xFF;
+        if (n == 0x10) {
+            switch (ah) {
+                case 0x02:   // mover el cursor a DH, DL (página BH)
+                    if ((bx >> 8) != 0) throw new ErrorSimulacion("INT 10h/02h con pagina " + (bx >> 8));
+                    filaCursor = (dx >> 8) & 0xFF;
+                    colCursor = dx & 0xFF;
+                    return pc + 1;
+                case 0x06:   // desplazar hacia arriba AL filas la ventana CH,CL - DH,DL
+                    desplazar(ax & 0xFF, (cx >> 8) & 0xFF, cx & 0xFF, (dx >> 8) & 0xFF, dx & 0xFF);
+                    return pc + 1;
+                default: throw new ErrorSimulacion("INT 10h, AH=" + Integer.toHexString(ah) + " no simulada");
+            }
+        }
         if (n != 0x21) throw new ErrorSimulacion("INT " + n + " no simulada");
-        int ah = (reg.get("AX") >> 8) & 0xFF;
         switch (ah) {
-            case 0x02: emitirByte(reg.get("DX") & 0xFF); return pc + 1;
-            case 0x09: imprimirCadena(reg.get("DX")); return pc + 1;
-            case 0x0A: leerLinea(reg.get("DX")); return pc + 1;
+            case 0x02: escribirEnPantalla(dx & 0xFF); return pc + 1;
+            case 0x08: reg.put("AX", (ax & 0xFF00) | leerTecla()); return pc + 1;
             case 0x4C: return null;
             default: throw new ErrorSimulacion("INT 21h, AH=" + Integer.toHexString(ah) + " no simulada");
         }
     }
 
-    // INT 21h/0Ah: [máximo][leídos][caracteres + CR]
-    private void leerLinea(int buf) {
-        boolean entero = llamadas.contains("LEER_DIG");
-        String texto = entradas.siguiente(entero);
-        byte[] bytes = texto.getBytes(CP437);
-        int max = (mem[buf] & 0xFF) - 1;
-        int n = Math.min(bytes.length, max);
-        mem[buf + 1] = (byte) n;
-        for (int k = 0; k < n; k++) mem[buf + 2 + k] = bytes[k];
-        mem[buf + 2 + n] = 13;
-        lineaDeLectura = true;   // la línea con el mensaje de lectura no es salida del programa
+    // INT 21h/02h: el carácter va en la celda del cursor, que debe estar dentro del marco
+    private void escribirEnPantalla(int b) {
+        if (filaCursor < GeneradorCodigoObjeto.FILA_SUP || filaCursor > GeneradorCodigoObjeto.FILA_INF
+                || colCursor < GeneradorCodigoObjeto.COL_IZQ || colCursor > GeneradorCodigoObjeto.COL_DER) {
+            throw new ErrorSimulacion("escritura fuera del marco en fila " + filaCursor + ", columna " + colCursor);
+        }
+        pantalla[filaCursor][colCursor] = (byte) b;
+        colCursor++;
+        if (lineaDeLectura) return;   // eco del teclado: no es salida del programa
+        emitirByte(b);
     }
 
+    // INT 10h/06h: solo se permite desplazar el área interna del marco, una fila
+    private void desplazar(int filas, int f1, int c1, int f2, int c2) {
+        if (filas != 1 || f1 != GeneradorCodigoObjeto.FILA_SUP || c1 != GeneradorCodigoObjeto.COL_IZQ
+                || f2 != GeneradorCodigoObjeto.FILA_INF || c2 != GeneradorCodigoObjeto.COL_DER) {
+            throw new ErrorSimulacion("INT 10h/06h fuera del interior del marco: " + filas + " fila(s), ("
+                    + f1 + "," + c1 + ")-(" + f2 + "," + c2 + ")");
+        }
+        for (int f = f1; f < f2; f++) System.arraycopy(pantalla[f + 1], c1, pantalla[f], c1, c2 - c1 + 1);
+        Arrays.fill(pantalla[f2], c1, c2 + 1, (byte) ' ');
+    }
+
+    // INT 21h/08h: siguiente tecla; al acabarse, toma otro valor de las entradas + Enter
+    private int leerTecla() {
+        if (teclas.isEmpty()) {
+            boolean entero = llamadas.contains("LEER_DIG");
+            for (byte b : entradas.siguiente(entero).getBytes(CP437)) teclas.add(b & 0xFF);
+            teclas.add(13);
+        }
+        // Desde la primera tecla hasta el salto de línea, la línea es mensaje + eco
+        lineaDeLectura = true;
+        return teclas.poll();
+    }
+
+    // Solo para la macro muestra (no se usa en el programa traducido)
     private void imprimirCadena(int dir) {
         for (int k = dir; (mem[k & 0xFFFF] & 0xFF) != '$'; k++) emitirByte(mem[k & 0xFFFF] & 0xFF);
     }
