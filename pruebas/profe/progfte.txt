@@ -1,0 +1,16 @@
+rafi Profe
+
+decl
+  entero x, y, z, t, b, c;
+
+inicio
+  leerdig(y);
+  leerdig(z);
+  leerdig(b);
+  leerdig(c);
+  impdig(x);
+  impdig(t);
+  impdig(x);
+  x := 4 * (y - z) - 5 / (z - y) + (y - z);
+  impdig(x);
+fin
