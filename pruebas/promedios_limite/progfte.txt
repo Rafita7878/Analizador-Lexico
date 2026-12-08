@@ -1,0 +1,43 @@
+rafi Promedios
+
+/* Calculadora de promedios: solo enteros, con una decima */
+decl
+  entero materias, i, calificacion, suma, promedio, decimal;
+
+inicio
+  impcad("Calculadora de promedios");
+  impcad("¿Cuántas materias vas a promediar? (1 a 20)");
+  leerdig(materias);
+  mientras (materias < 1 o materias > 20) hacer
+    impcad("Error: la cantidad debe estar entre 1 y 20.");
+    leerdig(materias);
+  fin
+
+  suma := 0;
+  i := 1;
+  mientras (i <= materias) hacer
+    impcad("Calificación de la materia:");
+    impdig(i);
+    leerdig(calificacion);
+    si (calificacion < 0 o calificacion > 100) entonces
+      impcad("Error: la calificación debe estar entre 0 y 100.");
+    sino
+      suma := suma + calificacion;
+      i := i + 1;
+    fin
+  fin
+
+  promedio := suma / materias;
+  decimal := suma * 10 / materias - promedio * 10;
+
+  impcad("Tu promedio general es:");
+  impdig(promedio);
+  impcad("con décimas:");
+  impdig(decimal);
+
+  si (promedio >= 70) entonces
+    impcad("Aprobado");
+  sino
+    impcad("Reprobado");
+  fin
+fin
